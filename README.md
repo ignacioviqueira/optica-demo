@@ -1,0 +1,376 @@
+# Sistema de Gestión Óptica — Demo
+
+Prototipo del **Sistema Web de Gestión Comercial y Prueba Virtual para Ópticas**, desarrollado como
+Trabajo Final de Graduación en la Universidad Siglo 21 (Ingeniería en Software) por Ignacio Federico
+Viqueira. El sistema digitaliza una óptica minorista de extremo a extremo: los clientes navegan el
+catálogo, prueban armazones virtualmente con su propia cámara (VTO con OpenCV.js), generan pedidos y
+hacen el seguimiento del estado; el personal de ventas valida recetas y avanza el pedido por una
+máquina de estados; gerencia opera el inventario y consulta un dashboard analítico con KPIs, gráficos
+de ventas y métricas de conversión del VTO. Toda la orquestación de notificaciones se canaliza vía
+n8n, y los correos de demo son capturados por MailHog en lugar de salir a Internet.
+
+> Ver [INSTRUCTIVO.md](INSTRUCTIVO.md) para el recorrido detallado del demo y las instrucciones para
+> el evaluador, o [docs/GUION_DEMO.md](docs/GUION_DEMO.md) para el guion cronometrado de la demo en
+> vivo (login, VTO, pedido con receta, validación, PDF, entrega).
+
+---
+
+## Índice
+
+1. [Stack](#stack)
+2. [Levantar el proyecto](#levantar-el-proyecto)
+3. [URLs y credenciales](#urls-y-credenciales)
+4. [Arquitectura](#arquitectura)
+5. [Apps Django y Historias de Usuario](#apps-django-y-historias-de-usuario)
+6. [Datos sembrados](#datos-sembrados)
+7. [Guion de demo en vivo](#guion-de-demo-en-vivo)
+8. [Privacidad y retención de recetas](#privacidad-y-retención-de-recetas)
+9. [Tests](#tests)
+
+---
+
+## Stack
+
+| Capa | Tecnología |
+|---|---|
+| **Backend / Negocio** | Django 5 · Python 3.12 |
+| **Base de datos** | PostgreSQL 16 |
+| **Frontend** | HTML · CSS · Bootstrap 5 · JS vanilla |
+| **Prueba Virtual (VTO)** | OpenCV.js (WASM) + clasificadores Haar |
+| **Visualización** | Chart.js 4 |
+| **Integración** | n8n (webhooks, flujos automatizados) |
+| **Correo (demo)** | MailHog — captura SMTP sin envío real |
+| **Orquestación** | Docker Compose |
+| **PDF** | ReportLab |
+
+---
+
+## Levantar el proyecto
+
+```bash
+# 1. Clonar el repositorio
+git clone <repo-url> optica-demo && cd optica-demo
+
+# 2. Copiar variables de entorno (los valores por defecto son suficientes)
+cp .env.example .env
+
+# 3. Levantar el stack completo
+#    Migraciones, datos de demo y flujos de n8n se cargan solos.
+docker compose up --build
+```
+
+El sistema está listo cuando aparece `[entrypoint] Iniciando servidor...`
+(~2 min la primera vez, por la descarga de imágenes Docker).
+
+> **Windows:** ejecutá `--build` desde una ruta con la unidad en mayúscula (`C:\...`). Con
+> `c:\...` (habitual en la terminal de VS Code) Docker Compose puede fallar con
+> `additional privileges requested`.
+
+### Apagar, volver a levantar y reiniciar
+
+| Comando | Qué hace |
+|---|---|
+| `docker compose stop` | Apaga los servicios y **conserva** todos los datos. |
+| `docker compose up` | Vuelve a levantar con los datos como estaban. |
+| `docker compose down -v` | **Borra** la base, las imágenes subidas y los datos de n8n. El próximo `up` **reinicia los datos de demo**. |
+
+Los datos de demo se siembran solo cuando la base está vacía, así que reiniciar no pisa los
+pedidos ni los cambios de inventario.
+
+### Otros comandos útiles
+
+```bash
+# Correr la suite de tests
+docker compose run --rm web python manage.py test
+
+# Restaurar los datos sembrados sin borrar la base. Ojo: pisa los productos del seed,
+# da de baja los creados a mano y recrea los pedidos de los clientes de demo.
+docker compose run --rm web python manage.py seed_demo
+```
+
+### Levantar sin conexión a internet (demo offline)
+
+Todos los assets de frontend (Bootstrap, Chart.js, OpenCV.js y los clasificadores Haar) están
+servidos localmente desde `static/vendor/` y `static/vto/`, no hay llamadas a CDNs externos en
+tiempo de ejecución. La tipografía Google Fonts (Inter) se quitó directamente en vez de
+vendorizarla — el CSS cae al fallback del sistema (`system-ui, -apple-system, sans-serif`), que no
+necesita red y es visualmente casi idéntico. Lo único que requiere red es la **construcción de la
+imagen Docker** (`apt-get`, `pip install`).
+
+Para demostrar sin internet:
+
+1. Con conexión, en cualquier momento antes de la demo, construí la imagen una vez:
+   ```bash
+   docker compose up --build
+   ```
+   Esto descarga también las imágenes de `postgres`, `n8n` y `mailhog` y las deja cacheadas
+   localmente (Docker no las vuelve a descargar mientras no se borren).
+2. Para las corridas siguientes —con o sin red— **no uses `--build`**:
+   ```bash
+   docker compose up
+   ```
+   Docker reutiliza la imagen ya construida y los contenedores levantan sin tocar la red.
+
+> Si cambiás `requirements.txt` o el `Dockerfile`, vas a necesitar red de nuevo para reconstruir.
+
+Qué se verificó sin internet, y qué no, está al final de
+[docs/GUION_DEMO.md](docs/GUION_DEMO.md#qué-se-revisó-cierre-previo-a-la-defensa).
+
+---
+
+## URLs y credenciales
+
+### Servicios
+
+| Servicio | URL | Descripción |
+|---|---|---|
+| **Aplicación** | http://localhost:8000 | Interfaz principal |
+| **Admin Django** | http://localhost:8000/admin | Solo rol Gerencia |
+| **n8n** | http://localhost:5678 | Editor visual de flujos |
+| **MailHog** | http://localhost:8025 | Bandeja de correos de demo |
+
+### Cuentas de demo
+
+| Rol | Email | Contraseña | Redirige a |
+|---|---|---|---|
+| **Gerencia** | `gerencia@optica.demo` | `Gerencia@123` | Dashboard gerencial |
+| **Ventas** | `ventas@optica.demo` | `Ventas@123` | Panel operativo de pedidos |
+| **Cliente** | `cliente@optica.demo` | `Cliente@123` | Catálogo |
+
+> La cuenta de Gerencia tiene `is_staff=True` para acceder al admin de Django.
+
+---
+
+## Arquitectura
+
+El sistema sigue una arquitectura de 4 capas según la tesis:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  1. PRESENTACIÓN  (navegador)                               │
+│     HTML/CSS/JS + Bootstrap 5                               │
+│     OpenCV.js (WASM) — VTO corre 100 % en el cliente       │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ HTTP / Django templates
+┌──────────────────────────▼──────────────────────────────────┐
+│  2. NEGOCIO  (contenedor web — Django 5)                    │
+│     API REST + vistas · autenticación + roles               │
+│     máquina de estados del pedido · generación de PDF       │
+└────────────┬─────────────────────────────┬──────────────────┘
+             │ SQL                         │ HTTP webhooks
+┌────────────▼──────────┐   ┌─────────────▼──────────────────┐
+│  4. DATOS             │   │  3. INTEGRACIÓN  (n8n)          │
+│  PostgreSQL 16        │   │  workflows: pedido validado →   │
+│  (contenedor db)      │   │  email simulado, stock crítico  │
+└───────────────────────┘   │  → alerta                       │
+                            │                                 │
+                            │  MailHog captura el SMTP        │
+                            └─────────────────────────────────┘
+```
+
+### Flujo principal de un pedido
+
+```
+Cliente                Ventas                Gerencia          n8n / MailHog
+   │                     │                     │                    │
+   ├─ Catálogo / VTO ──► │                     │                    │
+   ├─ Carrito            │                     │                    │
+   ├─ Checkout ──────────►                     │                    │
+   │  (crea pedido)      │                     │                    │
+   │                     ├─ Validar ──────────►│                    │
+   │                     │  o Rechazar         │  ◄── webhook ──────┤
+   │                     │                     │  (email simulado)  │
+   │                     │                     ├─ Listo p/Retirar   │
+   │                     ├─ Marcar Entregado   │                    │
+   │                     │                     │  ◄── webhook ──────┤
+   │                     │                     │  (alerta stock)    │
+```
+
+### Auto-provisión de n8n
+
+Al arrancar el contenedor `n8n`, el entrypoint importa y activa automáticamente todos los flujos
+JSON de `n8n/workflows/`. No hace falta configurar nada manualmente. Los correos se visualizan
+en **MailHog** (http://localhost:8025).
+
+---
+
+## Apps Django y Historias de Usuario
+
+```
+optica-demo/
+├── apps/
+│   ├── cuentas/        # Autenticación y roles
+│   ├── inventario/     # Catálogo de productos y stock
+│   ├── catalogo/       # Vistas de catálogo público
+│   ├── vto/            # Prueba Virtual (VTO) — eventos de conversión
+│   ├── pedidos/        # Pedidos, recetas, PDF de orden de trabajo
+│   ├── dashboard/      # KPIs gerenciales, gráficos, exportación CSV
+│   └── integracion/    # Webhooks hacia n8n
+├── n8n/workflows/      # Flujos n8n (auto-provisionados al levantar)
+├── templates/          # Templates HTML por app
+├── static/             # CSS, JS, imágenes, modelos OpenCV.js
+└── optica/             # Configuración Django (settings, URLs raíz, middleware)
+```
+
+### Mapeo apps ↔ Historias de Usuario
+
+| App | Responsabilidad principal | Historias de Usuario |
+|---|---|---|
+| `cuentas` | Login/registro con email, roles, bloqueo por intentos fallidos | HU-01 |
+| `inventario` | CRUD de productos, control de stock mínimo, buscador/filtros/orden/paginación, carga de imágenes por archivo y actualización masiva de precios con selección manual | HU-02 |
+| `catalogo` | Grilla de productos con filtros (marca, categoría, precio, forma, material) | HU-04, HU-05 |
+| `vto` | Prueba Virtual 2D con OpenCV.js: detección facial Haar, overlay del armazón, calibración IPD, métricas de conversión | HU-06, HU-07, HU-13 |
+| `pedidos` | Carrito → checkout (con o sin receta) → comprobante; máquina de estados; PDF de orden de trabajo | HU-03, HU-08, HU-09, HU-10, HU-11, HU-15 |
+| `dashboard` | KPIs de ventas, gráficos Chart.js, alertas de stock crítico, exportación CSV | HU-12, HU-14 |
+| `integracion` | Webhooks fire-and-forget a n8n (pedido validado, stock crítico) | — |
+
+### Funcionalidades implementadas
+
+| Funcionalidad | Descripción | HU |
+|---|---|---|
+| Autenticación | Login/registro con roles, bloqueo tras 5 intentos fallidos (15 min) | HU-01 |
+| Inventario | Alta/edición de armazones sin rutas a mano (forma y material con opciones fijas, marca con sugerencias y sin duplicados, imágenes del catálogo y del VTO por archivo, guardadas en `media/productos/`), edición que no pisa las ventas ni los precios cambiados mientras el formulario estaba abierto, baja lógica con confirmación, buscador y filtros por marca/forma/material/stock, orden por columna, paginación, y actualización masiva de precios por selección manual (redondeo a la centena más cercana sin ir nunca contra el ajuste, vista previa + confirmación atómica de un solo uso, historial con detalle por armazón) | HU-02 |
+| Recetas | Carga de imagen en checkout con consentimiento obligatorio, acceso protegido (dueño/Ventas/Gerencia), visualización en panel operativo y PDF, retención y purga automática | HU-03 |
+| Catálogo | Grilla con filtros laterales combinables | HU-04, HU-05 |
+| **Prueba Virtual (VTO)** | OpenCV.js: detección facial Haar, overlay del armazón a escala, controles de ajuste manual | HU-06, HU-07 |
+| Carrito | Gestión en `localStorage`, badge animado, persistencia entre páginas | HU-08 |
+| Checkout / Pago simulado | Creación del pedido con precios tomados siempre de la base (si cambiaron respecto del carrito, se avisa y se reconfirma), descuento de stock atómico (dos clientes no pueden comprar la última unidad), comprobante con timeline | HU-09 |
+| Panel operativo | Validar / Rechazar (repone el stock una sola vez) / Marcar Listo / Entregar; recetas adjuntas; registrar seña | HU-10 |
+| PDF orden de trabajo | Generado con ReportLab, incluye QR de verificación | HU-11 |
+| Dashboard gerencial | KPIs (ventas, ticket promedio, clientes nuevos, tasa de rechazo), 3 gráficos, alertas de stock, exportación CSV | HU-12, HU-14 |
+| Métricas VTO | Tasa de conversión VTO → pedido por período | HU-13 |
+| Historial | Cliente ve sus pedidos; Gerencia ve todos con búsqueda por email | HU-15 |
+
+---
+
+## Datos sembrados
+
+El comando `seed_demo` (que corre automáticamente al levantar) carga:
+
+- **27 usuarios**: 1 de Gerencia, 1 de Ventas y 25 clientes (el de demo, clientes con historial
+  de compras y otros que solo usaron el probador, para que la conversión no sea 100 %)
+- **1 categoría** — Armazones — con **30 productos** de marcas reales (Ray-Ban, Oakley, Gucci,
+  Tom Ford, etc.), imágenes de catálogo y PNGs de overlay VTO; 3 en stock crítico para
+  disparar alertas HU-14
+- **128 pedidos**: 120 históricos en los últimos 12 meses (máximo 3 por día, sin domingos;
+  60 % en los 6 meses más recientes) y 8 recientes para recorrer la máquina de estados
+- **300 eventos VTO** distribuidos por popularidad de marca en los últimos 12 meses (alimentan
+  métricas HU-13 del dashboard)
+
+Al levantar, el seed corre solo si la base está vacía. El comando es **idempotente**: ejecutarlo más de una vez no duplica registros. Los pedidos con
+tipo de lente "Con receta" quedan con `consentimiento_receta_en` cargado (misma fecha que el
+pedido) para que el seed sea coherente con la regla real del checkout, y los pedidos ya
+Entregados/Rechazados quedan con `finalizado_en` seteado — así `purgar_recetas` tiene datos
+reales sobre los que actuar en la demo. Además, siempre queda un pedido "Con receta"
+**Pendiente de Validación** dedicado (datos OD/OI + imagen + consentimiento, sin seña
+pagada) a nombre de `cliente@optica.demo`, para mostrar la validación administrativa sin
+depender de crear el pedido en vivo.
+
+---
+
+## Guion de demo en vivo
+
+[docs/GUION_DEMO.md](docs/GUION_DEMO.md) tiene el paso a paso con tiempos (9 minutos) del
+recorrido: cliente → catálogo → detalle → prueba virtual → pedido "Con receta" → validación
+de Ventas → mail en MailHog → orden de trabajo PDF → entrega → inventario y precios →
+dashboard. Incluye qué clickear y decir, las credenciales y un "plan B".
+
+[docs/demo/](docs/demo/) tiene los archivos auxiliares para subir a mano durante el
+recorrido:
+
+- 3 fotos de rostro de frente (`foto-rostro-1.jpg`, `-2.jpg`, `-3.jpg`) para el probador
+  virtual — licencia y fuente de cada una documentadas en [docs/demo/README.md](docs/demo/README.md),
+  y verificadas contra los mismos clasificadores Haar que usa la app
+  (`docs/demo/verificar_deteccion.py`).
+- Una receta oftalmológica ficticia (`receta-ejemplo.jpg`, marcada "EJEMPLO — SIN VALIDEZ
+  CLÍNICA") para cargar en el checkout "Con receta".
+
+---
+
+## Privacidad y retención de recetas
+
+Las recetas oftalmológicas son un dato de salud sensible (HU-03). El sistema las protege en
+tres frentes:
+
+### 1. Acceso a la imagen de receta
+
+`/media/recetas/` **no se expone por URL pública**: `optica/urls.py` no registra
+`static(settings.MEDIA_URL, ...)` completo, solo el subdirectorio público de fotos de producto
+(`/media/productos/`, ver más abajo), así que no existe ninguna ruta que sirva `media/recetas/`. La imagen se sirve exclusivamente a través de
+`GET /pedidos/<pedido_id>/receta-imagen/` (`apps.pedidos.views.receta_imagen`), que exige
+sesión iniciada y, además, que el usuario sea el cliente dueño del pedido, Ventas o Gerencia
+(403 para cualquier otro cliente). `pedido_detalle.html`, `comprobante.html` y el PDF de
+Orden de Trabajo Técnica usan esta vista en vez de enlazar `receta_imagen.url` directamente.
+
+### 2. Consentimiento en el checkout
+
+Cuando el cliente elige tipo de lente "Con receta", el checkout exige tildar:
+
+> "Autorizo el uso de mi receta exclusivamente para la fabricación de mis lentes. Se
+> conservará durante **12** meses desde la entrega y luego se eliminará."
+
+El número de meses no está hardcodeado: el checkout lo toma de
+`settings.RECETAS_RETENCION_MESES` (ver más abajo), así que el texto que firma el cliente
+siempre coincide con la política que después aplica `purgar_recetas` (12 es el valor por
+defecto).
+
+Sin el checkbox, el pedido no se confirma (mensaje de error, sin crear el pedido). Al
+confirmar, se guarda `Pedido.consentimiento_receta_en` con la fecha/hora exacta. El panel
+operativo (`pedido_detalle.html`) y el comprobante del cliente (`comprobante.html`) muestran
+"Consentimiento otorgado el dd/mm/aaaa".
+
+### 3. Retención y purga
+
+`RECETAS_RETENCION_MESES` (`optica/settings/base.py`, variable de entorno del mismo nombre,
+default **12**) define cuántos meses se conserva la receta después de que el pedido queda
+ENTREGADO o RECHAZADO (`Pedido.finalizado_en`, seteado por las vistas de transición de
+estado). El comando:
+
+```bash
+# Ver qué se purgaría, sin modificar nada
+docker compose run --rm web python manage.py purgar_recetas --dry-run
+
+# Purgar de verdad
+docker compose run --rm web python manage.py purgar_recetas
+```
+
+borra el archivo de `receta_imagen` del storage y elimina el registro `Receta` (esfera,
+cilindro, eje, DNP) de todo pedido Entregado/Rechazado cuyo `finalizado_en` supere la
+retención configurada. El `Pedido` y sus `DetallePedido` **se conservan** — es historial de
+venta, no un dato de salud — solo se borra lo sensible. Pensado para correrse periódicamente
+(cron/n8n) en un entorno real; en la demo se ejecuta manualmente.
+
+### 4. Imágenes de producto (públicas)
+
+Las fotos del catálogo y los PNG del probador virtual **no son datos sensibles**, y por eso
+viven separadas de las recetas: Gerencia las sube como archivo desde el formulario de
+producto (JPG/PNG/WebP, máx. 5 MB; la del VTO debe ser un PNG con canal alfa) y se guardan en
+`media/productos/` y `media/productos/vto/`, que `optica/urls.py` sirve públicamente. El
+volumen `media_data` de `docker-compose.yml` las conserva entre reinicios. Los productos
+sembrados originalmente siguen usando sus archivos de `static/productos/`: el modelo
+(`Producto.imagen_url` / `imagen_vto_url`) resuelve cuál mostrar, y ningún template ni
+serializer lee las rutas directamente.
+
+---
+
+## Tests
+
+La suite cubre los módulos críticos del sistema:
+
+```bash
+docker compose run --rm web python manage.py test
+```
+
+```
+Ran 414 tests — OK (0 failures, 0 errors; ~5 min)
+```
+
+| Módulo | Qué se prueba |
+|---|---|
+| `cuentas` | Login, registro, bloqueo de cuenta, redirección por rol |
+| `inventario` | CRUD, descuento/reposición de stock, filtros por forma/material, orden y paginación, marca duplicada, subida y validación de imágenes (tipo, tamaño, PNG con alfa), imágenes static vs. media, selección manual de precios (solo cambian los IDs enviados), redondeo a la centena en el sentido del ajuste, confirmación de un solo uso, edición con ventas simultáneas, galería tras subir una imagen, historial con detalle, precio de pedidos intacto, normalización de datos y seed |
+| `pedidos` | Máquina de estados, cálculo de seña, validación/rechazo, PDF, consentimiento de receta, acceso protegido a `receta_imagen`, comando `purgar_recetas`, coherencia del seed, precio tomado de la base en el checkout, concurrencia de stock con hilos reales (última unidad, rechazo doble, validar contra rechazar, deadlock) |
+| `vto` | Registro de eventos VTO, métricas de conversión |
+| `dashboard` | KPIs, cálculo de tasa de rechazo, exportación CSV |
+| `integracion` | Webhook fire-and-forget (timeout, error de conexión) |
+| `optica` | Middleware de páginas de error (404, 403, 500) |

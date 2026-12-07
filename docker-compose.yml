@@ -1,0 +1,67 @@
+services:
+  db:
+    image: postgres:16
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mailhog:
+    image: mailhog/mailhog
+    ports:
+      - "8025:8025"   # UI web para ver correos capturados
+    # El puerto SMTP 1025 queda interno (sin publicar al host)
+
+  web:
+    build: .
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - .:/app
+      - media_data:/app/media
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DJANGO_SETTINGS_MODULE: optica.settings.dev
+      N8N_WEBHOOK_BASE: "http://n8n:5678/webhook"
+      # Email → MailHog (SMTP interno en puerto 1025)
+      EMAIL_BACKEND: "django.core.mail.backends.smtp.EmailBackend"
+      EMAIL_HOST: "mailhog"
+      EMAIL_PORT: "1025"
+    depends_on:
+      db:
+        condition: service_healthy
+      n8n:
+        condition: service_started
+      mailhog:
+        condition: service_started
+
+  n8n:
+    image: n8nio/n8n
+    ports:
+      - "5678:5678"
+    volumes:
+      - n8ndata:/home/node/.n8n
+      - ./n8n:/provision:ro
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=false
+      - GENERIC_TIMEZONE=America/Argentina/Cordoba
+      - N8N_LOG_LEVEL=info
+      # Clave estable para que los credentials sobrevivan reinicios del volumen
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:-optica-demo-n8n-2024}
+    # Bootstrap: importa workflows/credentials y luego arranca n8n
+    entrypoint: ["/bin/sh"]
+    command: ["/provision/docker-entrypoint.sh"]
+
+volumes:
+  pgdata:
+  n8ndata:
+  media_data:

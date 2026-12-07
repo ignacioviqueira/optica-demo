@@ -1,0 +1,217 @@
+import re
+
+from django import forms
+from django.core.exceptions import ValidationError
+from PIL import Image, UnidentifiedImageError
+
+from .models import Producto
+
+_INPUT = "form-control"
+_SELECT = "form-select"
+_CHECK = "form-check-input"
+
+# La óptica solo vende armazones: Forma y Material son un vocabulario fijo para
+# que el buscador/filtro del inventario funcione sin variantes sueltas por
+# tipeo (ver migración 0008_normalizar_forma_material para el dato histórico).
+FORMAS = [
+    ("", "Seleccioná una forma…"),
+    ("Rectangular", "Rectangular"),
+    ("Cuadrado", "Cuadrado"),
+    ("Redondo", "Redondo"),
+    ("Ojo de gato", "Ojo de gato"),
+    ("Aviador", "Aviador"),
+    ("Hexagonal", "Hexagonal"),
+    ("Otro", "Otro"),
+]
+
+MATERIALES = [
+    ("", "Seleccioná un material…"),
+    ("Acetato", "Acetato"),
+    ("Metal", "Metal"),
+    ("Titanio", "Titanio"),
+    ("Acetato y metal", "Acetato y metal"),
+    ("Inyectado/TR90", "Inyectado/TR90"),
+    ("Otro", "Otro"),
+]
+
+_MAX_IMAGEN_BYTES = 5 * 1024 * 1024
+_EXTS_IMAGEN = {"jpg", "jpeg", "png", "webp"}
+_TIPOS_IMAGEN = {"image/jpeg", "image/png", "image/webp"}
+
+
+def normalizar_marca(valor: str) -> str:
+    """
+    Clave de comparación para detectar marcas duplicadas que solo difieren en
+    mayúsculas, espacios o guiones ("Ray-Ban" / "Rayban" / "ray ban" → lo mismo).
+    """
+    return re.sub(r"[\s\-]+", "", valor or "").lower()
+
+
+class ProductoForm(forms.ModelForm):
+    forma = forms.ChoiceField(
+        choices=FORMAS, required=False, widget=forms.Select(attrs={"class": _SELECT})
+    )
+    material = forms.ChoiceField(
+        choices=MATERIALES, required=False, widget=forms.Select(attrs={"class": _SELECT})
+    )
+
+    # Valores que se veían al abrir el formulario: permiten saber si Gerencia cambió
+    # el campo o si lo enviado es simplemente el dato viejo.
+    stock_inicial = forms.IntegerField(required=False, widget=forms.HiddenInput)
+    precio_inicial = forms.DecimalField(required=False, widget=forms.HiddenInput)
+
+    class Meta:
+        model = Producto
+        fields = [
+            "nombre",
+            "marca",
+            "descripcion",
+            "precio",
+            "stock_actual",
+            "stock_minimo",
+            "material",
+            "forma",
+            "imagen_subida",
+            "imagen_vto_subida",
+            "activo",
+        ]
+        widgets = {
+            "nombre": forms.TextInput(attrs={"class": _INPUT}),
+            "marca": forms.TextInput(
+                attrs={"class": _INPUT, "list": "marcas-existentes", "autocomplete": "off"}
+            ),
+            "descripcion": forms.Textarea(attrs={"class": _INPUT, "rows": 3}),
+            "precio": forms.NumberInput(attrs={"class": _INPUT, "step": "0.01"}),
+            "stock_actual": forms.NumberInput(attrs={"class": _INPUT, "min": "0"}),
+            "stock_minimo": forms.NumberInput(attrs={"class": _INPUT, "min": "0"}),
+            "imagen_subida": forms.FileInput(
+                attrs={"class": _INPUT, "accept": "image/jpeg,image/png,image/webp"}
+            ),
+            "imagen_vto_subida": forms.FileInput(
+                attrs={"class": _INPUT, "accept": "image/png"}
+            ),
+            "activo": forms.CheckboxInput(attrs={"class": _CHECK}),
+        }
+        labels = {
+            "nombre": "Nombre del producto",
+            "stock_actual": "Stock actual",
+            "stock_minimo": "Stock mínimo",
+            "activo": "Visible en el catálogo",
+            "imagen_subida": "Imagen del catálogo",
+            "imagen_vto_subida": "Imagen para la prueba virtual (VTO)",
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            self.fields["stock_inicial"].initial = self.instance.stock_actual
+            self.fields["precio_inicial"].initial = self.instance.precio
+        self.marcas_existentes = list(
+            Producto.objects.order_by("marca").values_list("marca", flat=True).distinct()
+        )
+
+    def clean(self):
+        datos = super().clean()
+        self._respetar_cambios_ajenos(
+            datos, "stock_actual", "stock_inicial",
+            "El stock cambió mientras editabas: ahora hay {}.",
+        )
+        self._respetar_cambios_ajenos(
+            datos, "precio", "precio_inicial",
+            "El precio cambió mientras editabas: ahora es ${}.",
+        )
+        return datos
+
+    def _respetar_cambios_ajenos(self, datos, campo, campo_inicial, aviso):
+        """
+        Evita que una edición pise lo que cambió por otro lado (una venta, una
+        actualización masiva) mientras el formulario estaba abierto.
+        """
+        visto = datos.get(campo_inicial)
+        nuevo = datos.get(campo)
+        if not self.instance.pk or visto is None or nuevo is None:
+            return
+        actual = getattr(self.instance, campo)  # leído de la base, con la fila bloqueada
+        if nuevo == visto:
+            datos[campo] = actual  # no se tocó: se conserva el de la base
+        elif actual != visto:
+            # Se quiso cambiar partiendo de un valor que ya no es cierto.
+            self.data = self.data.copy()
+            self.data[campo] = self.data[campo_inicial] = str(actual)
+            self.add_error(campo, aviso.format(actual) + " Revisá el valor y volvé a guardar.")
+
+    def clean_precio(self):
+        precio = self.cleaned_data["precio"]
+        if precio <= 0:
+            raise ValidationError("El precio debe ser mayor que cero.")
+        return precio
+
+    def clean_marca(self):
+        marca = self.cleaned_data["marca"].strip()
+        clave = normalizar_marca(marca)
+        otras = (
+            Producto.objects.exclude(pk=self.instance.pk)
+            .values_list("marca", flat=True)
+            .distinct()
+        )
+        for existente in otras:
+            if existente != marca and normalizar_marca(existente) == clave:
+                raise ValidationError(
+                    f"Ya existe la marca «{existente}» — revisá que no sea la misma marca "
+                    f"escrita distinto (mayúsculas, espacios o guiones)."
+                )
+        return marca
+
+    def _validar_imagen_generica(self, archivo):
+        ext = archivo.name.rsplit(".", 1)[-1].lower() if "." in archivo.name else ""
+        if ext not in _EXTS_IMAGEN or archivo.content_type not in _TIPOS_IMAGEN:
+            raise ValidationError("La imagen debe ser JPG, PNG o WebP.")
+        if archivo.size > _MAX_IMAGEN_BYTES:
+            raise ValidationError("La imagen no puede superar los 5 MB.")
+
+    def clean_imagen_subida(self):
+        archivo = self.cleaned_data.get("imagen_subida")
+        if not archivo or not hasattr(archivo, "content_type"):
+            # Sin archivo nuevo, o es el valor ya guardado (edición sin cambios).
+            return archivo
+        self._validar_imagen_generica(archivo)
+        return archivo
+
+    def clean_imagen_vto_subida(self):
+        archivo = self.cleaned_data.get("imagen_vto_subida")
+        if not archivo or not hasattr(archivo, "content_type"):
+            return archivo
+        if archivo.content_type != "image/png":
+            raise ValidationError("La imagen para la prueba virtual debe ser un PNG.")
+        if archivo.size > _MAX_IMAGEN_BYTES:
+            raise ValidationError("La imagen no puede superar los 5 MB.")
+        try:
+            archivo.seek(0)
+            with Image.open(archivo) as img:
+                img.verify()
+            archivo.seek(0)
+            with Image.open(archivo) as img:
+                tiene_alfa = img.mode in ("RGBA", "LA") or "transparency" in img.info
+        except (UnidentifiedImageError, OSError) as exc:
+            raise ValidationError("No se pudo leer el archivo como imagen PNG.") from exc
+        finally:
+            archivo.seek(0)
+        if not tiene_alfa:
+            raise ValidationError(
+                "La imagen para la prueba virtual necesita fondo transparente "
+                "(canal alfa) — exportá el PNG sin color de fondo."
+            )
+        return archivo
+
+    def save(self, commit=True):
+        producto = super().save(commit=False)
+        if not producto.categoria_id:
+            # Única categoría que vende la óptica — no se pide en el formulario.
+            from .models import Categoria
+
+            producto.categoria, _ = Categoria.objects.get_or_create(
+                nombre="Armazones", defaults={"descripcion": "Armazones ópticos y de sol"}
+            )
+        if commit:
+            producto.save()
+        return producto

@@ -1,0 +1,567 @@
+"""
+Vistas del módulo de pedidos: carrito, checkout, comprobante, historial y panel operativo.
+
+HU-08 Carrito y checkout   → carrito(), checkout()
+HU-09 Pasarela de pago     → checkout() (simulada: no hay cobro real)
+HU-10 Auditoría de pedidos → operativo(), pedido_detalle(), ValidarPedidoView,
+                              RechazarPedidoView, MarcarListoView, MarcarEntregadoView
+HU-11 Orden de trabajo PDF → orden_trabajo_pdf()
+HU-15 Historial de compras → historial()
+"""
+
+import datetime
+import json
+from decimal import Decimal, InvalidOperation
+
+from django.conf import settings
+from django.contrib import messages
+from django.core.mail import send_mail
+from django.db import transaction
+from django.db.models import Count
+from django.http import FileResponse, Http404, HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.cuentas.decorators import login_requerido, rol_requerido
+from apps.integracion.webhooks import notificar_pedido_validado, notificar_stock_critico
+from apps.inventario.models import Producto
+from apps.inventario.templatetags.inventario_extras import precio_ar
+
+from .models import DetallePedido, Pedido, Receta
+from .pdf_utils import generar_orden_trabajo
+
+# Límite de tamaño del archivo de receta adjunto (5 MB)
+_RECETA_MAX_BYTES = 5 * 1024 * 1024
+
+class _PreciosCambiaron(Exception):
+    """El carrito muestra precios distintos a los actuales: hay que reconfirmar."""
+
+
+def _precio_del_carrito(item):
+    """Precio que el navegador dice haber mostrado, o None si no es un número."""
+    try:
+        precio = Decimal(str(item["precio"]))
+    except (InvalidOperation, KeyError):
+        return None
+    return precio if precio.is_finite() else None
+
+
+# ── Vistas HTML ────────────────────────────────────────────────────────────────
+
+
+@login_requerido
+def carrito(request):
+    return render(request, "pedidos/carrito.html")
+
+
+@login_requerido
+def checkout(request):
+    """
+    GET  /pedidos/checkout/  → formulario de checkout con carrito embebido en JSON.
+    POST /pedidos/checkout/  → crea el pedido, descuenta stock y redirige al comprobante.
+
+    El flujo POST hace todo dentro de una transacción atómica: si algo falla
+    (producto sin stock, precio inválido) se hace rollback y se muestra el error.
+    Las notificaciones de stock crítico van FUERA de la transacción para no
+    bloquear el commit del pedido si n8n no responde (HU-08, HU-09).
+    """
+    if request.user.rol != "cliente":
+        messages.error(request, "Solo los clientes pueden realizar pedidos.")
+        return redirect("catalogo:index")
+
+    if request.method == "POST":
+        carrito_json = request.POST.get("carrito_json", "[]")
+        try:
+            items = json.loads(carrito_json)
+        except (json.JSONDecodeError, ValueError):
+            messages.error(request, "Error al procesar el carrito.")
+            return redirect("pedidos:checkout")
+
+        if not items:
+            messages.error(request, "El carrito está vacío.")
+            return redirect("pedidos:checkout")
+
+        # ── Tipo de lente: campo obligatorio ──────────────────────────────
+        tipo_lente = request.POST.get("tipo_lente", "").strip()
+        valid_tipos = {choice[0] for choice in Pedido.TipoLente.choices}
+        if tipo_lente not in valid_tipos:
+            messages.error(request, "Seleccioná el tipo de lente para continuar.")
+            return redirect("pedidos:checkout")
+
+        # ── Receta: solo relevante para CON_RECETA ─────────────────────────
+        receta_data = None
+        has_imagen = "receta_imagen" in request.FILES
+
+        if tipo_lente == Pedido.TipoLente.CON_RECETA:
+            # Consentimiento obligatorio: la receta es un dato de salud sensible
+            # (esfera, cilindro, eje, DNP) y puede incluir una foto de la receta física.
+            if request.POST.get("consentimiento_receta") != "on":
+                messages.error(
+                    request,
+                    "Para continuar con receta, tenés que autorizar el uso de tu receta.",
+                )
+                return redirect("pedidos:checkout")
+
+            rx_raw = {
+                "esfera_od": request.POST.get("esfera_od", "").strip(),
+                "cilindro_od": request.POST.get("cilindro_od", "").strip(),
+                "eje_od": request.POST.get("eje_od", "").strip(),
+                "esfera_oi": request.POST.get("esfera_oi", "").strip(),
+                "cilindro_oi": request.POST.get("cilindro_oi", "").strip(),
+                "eje_oi": request.POST.get("eje_oi", "").strip(),
+                "dnp": request.POST.get("dnp", "").strip(),
+                "fecha_emision": request.POST.get("fecha_emision", "").strip(),
+            }
+            rx_filled = [v for v in rx_raw.values() if v]
+
+            if not rx_filled and not has_imagen:
+                messages.error(
+                    request, "Con receta: completá los datos de prescripción o adjuntá la imagen."
+                )
+                return redirect("pedidos:checkout")
+
+            if rx_filled:
+                # Regla "todo o nada": si se ingresó al menos un campo de receta,
+                # se deben completar los 8 (OD×3 + OI×3 + DNP + fecha).
+                # Evita recetas con datos parciales que luego no se pueden fabricar.
+                if len(rx_filled) < len(rx_raw):
+                    messages.error(
+                        request,
+                        "Completá todos los campos de ambos ojos (OD y OI) o dejálos todos en blanco.",
+                    )
+                    return redirect("pedidos:checkout")
+                try:
+                    eje_od = int(rx_raw["eje_od"])
+                    if not (0 <= eje_od <= 180):
+                        raise ValueError("El eje OD debe estar entre 0 y 180.")
+                    eje_oi = int(rx_raw["eje_oi"])
+                    if not (0 <= eje_oi <= 180):
+                        raise ValueError("El eje OI debe estar entre 0 y 180.")
+                    receta_data = {
+                        "esfera_od": Decimal(rx_raw["esfera_od"]),
+                        "cilindro_od": Decimal(rx_raw["cilindro_od"]),
+                        "eje_od": eje_od,
+                        "esfera_oi": Decimal(rx_raw["esfera_oi"]),
+                        "cilindro_oi": Decimal(rx_raw["cilindro_oi"]),
+                        "eje_oi": eje_oi,
+                        "dnp": Decimal(rx_raw["dnp"]),
+                        "fecha_emision": datetime.date.fromisoformat(rx_raw["fecha_emision"]),
+                    }
+                except (ValueError, InvalidOperation) as exc:
+                    messages.error(request, f"Datos de receta inválidos: {exc}")
+                    return redirect("pedidos:checkout")
+
+            if has_imagen:
+                archivo = request.FILES["receta_imagen"]
+                ext = archivo.name.rsplit(".", 1)[-1].lower() if "." in archivo.name else ""
+                tipos_ok = {"image/jpeg", "image/png", "application/pdf"}
+                exts_ok = {"jpg", "jpeg", "png", "pdf"}
+                if ext not in exts_ok or archivo.content_type not in tipos_ok:
+                    messages.error(request, "La receta debe ser un archivo JPG, PNG o PDF.")
+                    return redirect("pedidos:checkout")
+                if archivo.size > _RECETA_MAX_BYTES:
+                    messages.error(request, "El archivo de receta no puede superar los 5 MB.")
+                    return redirect("pedidos:checkout")
+
+        validated = []
+        cambios_de_precio = {}  # pk → (nombre, precio del carrito, precio actual)
+        try:
+            with transaction.atomic():
+                for item in items:
+                    prod = get_object_or_404(Producto, pk=item["id"], activo=True)
+                    cantidad = max(1, int(item.get("cantidad", 1)))
+                    if prod.stock_actual < cantidad:
+                        raise ValueError(f"Stock insuficiente para {prod.nombre}.")
+                    # El precio SIEMPRE sale de la base. El del carrito solo sirve para
+                    # avisar si el cliente estaba viendo otro valor.
+                    visto = _precio_del_carrito(item)
+                    if visto is not None and visto != prod.precio:
+                        cambios_de_precio[prod.pk] = (prod.nombre, visto, prod.precio)
+                    validated.append((prod, cantidad, prod.precio))
+
+                if cambios_de_precio:
+                    raise _PreciosCambiaron
+
+                total = sum(p * c for _, c, p in validated)
+                pedido = Pedido.objects.create(
+                    usuario=request.user,
+                    total=total,
+                    tipo_lente=tipo_lente,
+                    consentimiento_receta_en=(
+                        timezone.now() if tipo_lente == Pedido.TipoLente.CON_RECETA else None
+                    ),
+                )
+
+                # Orden fijo por pk: dos carritos con los mismos productos no se traban entre sí.
+                for prod, cantidad, precio in sorted(validated, key=lambda v: v[0].pk):
+                    DetallePedido.objects.create(
+                        pedido=pedido,
+                        producto=prod,
+                        cantidad=cantidad,
+                        precio_unitario=precio,
+                    )
+                    prod.descontar_stock(cantidad)
+
+                # Adjuntar receta (solo para CON_RECETA)
+                save_fields = []
+                if tipo_lente == Pedido.TipoLente.CON_RECETA:
+                    if receta_data:
+                        receta_obj = Receta.objects.create(usuario=request.user, **receta_data)
+                        pedido.receta = receta_obj
+                        save_fields.append("receta")
+                    if has_imagen:
+                        pedido.receta_imagen = request.FILES["receta_imagen"]
+                        save_fields.append("receta_imagen")
+
+                if save_fields:
+                    pedido.save(update_fields=save_fields)
+
+            # Notificar stock crítico fuera de la transacción (no bloqueante)
+            for prod, _, _ in validated:
+                if prod.stock_critico:
+                    notificar_stock_critico(prod)
+
+        except _PreciosCambiaron:
+            for nombre, antes, ahora in cambios_de_precio.values():
+                # Con centavos de por medio, redondear podría mostrar "de $X a $X".
+                formato = precio_ar
+                if precio_ar(antes) == precio_ar(ahora):
+                    formato = "{:.2f}".format
+                messages.warning(
+                    request,
+                    f"El precio de {nombre} cambió de ${formato(antes)} a ${formato(ahora)}.",
+                )
+            messages.warning(
+                request, "El pedido todavía no se creó: revisá el total y confirmá de nuevo."
+            )
+            # La pantalla actualiza con esto los precios guardados en el carrito.
+            request.session["precios_actualizados"] = {
+                str(pk): str(ahora) for pk, (_, _, ahora) in cambios_de_precio.items()
+            }
+            return redirect("pedidos:checkout")
+        except ValueError as exc:
+            messages.error(request, str(exc))
+            return redirect("pedidos:checkout")
+        except Exception:
+            messages.error(request, "No se pudo procesar el pedido. Intentá de nuevo.")
+            return redirect("pedidos:checkout")
+
+        return redirect("pedidos:comprobante", pedido_id=pedido.pk)
+
+    return render(
+        request,
+        "pedidos/checkout.html",
+        {
+            "retencion_meses": settings.RECETAS_RETENCION_MESES,
+            "precios_actualizados": request.session.pop("precios_actualizados", {}),
+        },
+    )
+
+
+@login_requerido
+def comprobante(request, pedido_id):
+    """
+    Pantalla de confirmación post-compra (HU-08).
+    Muestra el timeline del pedido en el primer paso (PENDIENTE_VALIDACION)
+    y la información de seña si el tipo de lente lo requiere.
+    """
+    pedido = get_object_or_404(
+        Pedido.objects.select_related("receta").prefetch_related("detalles__producto"),
+        pk=pedido_id,
+        usuario=request.user,
+    )
+    return render(request, "pedidos/comprobante.html", {"pedido": pedido})
+
+
+@rol_requerido("cliente", "gerencia")
+def historial(request):
+    """
+    Historial de pedidos (HU-15).
+    - Cliente: ve solo sus propios pedidos.
+    - Gerencia: ve todos; puede filtrar por email con ?q=.
+    Ventas no tiene acceso al historial (usa el panel operativo).
+    """
+    if request.user.rol == "gerencia":
+        q = request.GET.get("q", "").strip()
+        pedidos = Pedido.objects.select_related("usuario").annotate(num_detalles=Count("detalles"))
+        if q:
+            pedidos = pedidos.filter(usuario__email__icontains=q)
+        return render(request, "pedidos/historial.html", {"pedidos": pedidos, "q": q})
+
+    pedidos = Pedido.objects.filter(usuario=request.user).annotate(num_detalles=Count("detalles"))
+    return render(request, "pedidos/historial.html", {"pedidos": pedidos})
+
+
+@rol_requerido("ventas", "gerencia")
+def operativo(request):
+    """
+    Panel operativo de auditoría de pedidos (HU-10).
+    Permite filtrar por estado (pestañas) y buscar por email de cliente.
+    Los contadores de cada pestaña se calculan sobre todos los pedidos (sin filtro
+    de período) para mostrar siempre el volumen real en cola de trabajo.
+    """
+    estado_filtro = request.GET.get("estado", "")
+    q = request.GET.get("q", "").strip()
+
+    pedidos = Pedido.objects.select_related("usuario").prefetch_related("detalles")
+    if estado_filtro:
+        pedidos = pedidos.filter(estado=estado_filtro)
+    if q:
+        pedidos = pedidos.filter(usuario__email__icontains=q)
+
+    # Contadores por estado para las pestañas — 1 query GROUP BY en vez de 5 COUNT separados
+    _counts = {
+        row["estado"]: row["n"] for row in Pedido.objects.values("estado").annotate(n=Count("id"))
+    }
+    contadores = {e: _counts.get(e, 0) for e in Pedido.Estado}
+
+    return render(
+        request,
+        "pedidos/operativo.html",
+        {
+            "pedidos": pedidos,
+            "estado_filtro": estado_filtro,
+            "q": q,
+            "contadores": contadores,
+            "estados": Pedido.Estado,
+        },
+    )
+
+
+@rol_requerido("ventas", "gerencia")
+def pedido_detalle(request, pedido_id):
+    pedido = get_object_or_404(
+        Pedido.objects.select_related("usuario", "receta").prefetch_related("detalles__producto"),
+        pk=pedido_id,
+    )
+    return render(request, "pedidos/pedido_detalle.html", {"pedido": pedido})
+
+
+@rol_requerido("gerencia")
+def orden_trabajo_pdf(request, pedido_id):
+    """
+    Genera y sirve el PDF de la Orden de Trabajo Técnica (HU-11).
+    Solo accesible para Gerencia porque contiene la prescripción completa del cliente.
+    El PDF incluye encabezado, datos del cliente, productos, receta y QR de verificación.
+    """
+    pedido = get_object_or_404(
+        Pedido.objects.select_related("usuario", "receta").prefetch_related("detalles__producto"),
+        pk=pedido_id,
+    )
+    # Si hay imagen de receta, el PDF enlaza a la vista protegida (login + dueño/ventas/
+    # gerencia) en vez de exponer la ruta de /media/ directamente.
+    receta_imagen_url = None
+    if pedido.receta_imagen:
+        receta_imagen_url = request.build_absolute_uri(
+            reverse("pedidos:receta_imagen", args=[pedido.pk])
+        )
+    pdf_bytes = generar_orden_trabajo(pedido, receta_imagen_url=receta_imagen_url)
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = f'inline; filename="orden_trabajo_{pedido.pk}.pdf"'
+    return response
+
+
+@login_requerido
+def receta_imagen(request, pedido_id):
+    """
+    GET /pedidos/<pedido_id>/receta-imagen/
+
+    Sirve el archivo de imagen de receta (dato de salud sensible) solo al cliente
+    dueño del pedido, a Ventas o a Gerencia. Reemplaza el acceso directo a
+    /media/recetas/, que ya no se expone por URL pública (ver optica/urls.py).
+    """
+    pedido = get_object_or_404(Pedido, pk=pedido_id)
+    es_dueno = pedido.usuario_id == request.user.pk
+    if not (es_dueno or request.user.rol in ("ventas", "gerencia")):
+        return render(request, "403.html", status=403)
+    if not pedido.receta_imagen:
+        raise Http404("El pedido no tiene imagen de receta adjunta.")
+    nombre_archivo = pedido.receta_imagen.name.rsplit("/", 1)[-1]
+    return FileResponse(pedido.receta_imagen.open("rb"), filename=nombre_archivo)
+
+
+# ── API DRF ────────────────────────────────────────────────────────────────────
+
+
+class ValidarPedidoView(APIView):
+    """
+    POST /api/pedidos/<pk>/validar/
+    Ventas o Gerencia valida un pedido: PENDIENTE_VALIDACION → EN_PROCESO
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        if request.user.rol not in ("ventas", "gerencia"):
+            return Response(
+                {"error": "Acción reservada para ventas o gerencia"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        # Bloquea la fila: validar y rechazar a la vez no pueden ganar los dos.
+        with transaction.atomic():
+            pedido = get_object_or_404(Pedido.objects.select_for_update(), pk=pk)
+            if pedido.estado != Pedido.Estado.PENDIENTE_VALIDACION:
+                return Response(
+                    {"error": "Solo se pueden validar pedidos pendientes"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if pedido.requiere_sena and not pedido.sena_pagada:
+                return Response(
+                    {"error": "Registrá la seña en efectivo para poder mandar a fabricar."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            pedido.estado = Pedido.Estado.EN_PROCESO
+            pedido.save()
+        notificar_pedido_validado(pedido)
+        return Response({"estado": pedido.get_estado_display()})
+
+
+class RechazarPedidoView(APIView):
+    """
+    POST /api/pedidos/<pk>/rechazar/
+    Body: { "motivo": "..." }
+    Ventas rechaza un pedido y dispara email simulado al cliente.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        if request.user.rol not in ("ventas", "gerencia"):
+            return Response(
+                {"error": "Acción reservada para ventas o gerencia"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        motivo = (request.data.get("motivo") or "").strip()
+        if not motivo:
+            return Response(
+                {"error": "El motivo de rechazo es obligatorio"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        with transaction.atomic():
+            pedido = get_object_or_404(Pedido.objects.select_for_update(), pk=pk)
+            if pedido.estado != Pedido.Estado.PENDIENTE_VALIDACION:
+                return Response(
+                    {"error": "Solo se pueden rechazar pedidos pendientes"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            for detalle in pedido.detalles.select_related("producto").order_by("producto_id"):
+                detalle.producto.reponer_stock(detalle.cantidad)
+            pedido.estado = Pedido.Estado.RECHAZADO
+            pedido.motivo_rechazo = motivo
+            pedido.finalizado_en = timezone.now()
+            pedido.save()
+
+        # Email simulado (imprime en stdout del contenedor en entorno dev)
+        send_mail(
+            subject=f"Pedido #{pedido.pk} rechazado — Óptica Demo",
+            message=(
+                f"Hola {pedido.usuario.get_full_name() or pedido.usuario.email},\n\n"
+                f"Tu pedido #{pedido.pk} fue rechazado por el siguiente motivo:\n"
+                f"{motivo}\n\n"
+                "Por favor, contactate con nosotros para más información.\n\n"
+                "Óptica Demo"
+            ),
+            from_email=None,
+            recipient_list=[pedido.usuario.email],
+            fail_silently=True,
+        )
+
+        return Response({"estado": pedido.get_estado_display()})
+
+
+class MarcarListoView(APIView):
+    """
+    POST /api/pedidos/<pk>/listo/
+    Gerencia marca el pedido como listo para retirar: EN_PROCESO → LISTO_RETIRAR
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        if request.user.rol != "gerencia":
+            return Response(
+                {"error": "Acción reservada para gerencia"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        pedido = get_object_or_404(Pedido, pk=pk)
+        if pedido.estado != Pedido.Estado.EN_PROCESO:
+            return Response(
+                {"error": "Solo se pueden marcar como listos pedidos en proceso"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        pedido.estado = Pedido.Estado.LISTO_RETIRAR
+        pedido.save()
+        return Response({"estado": pedido.get_estado_display()})
+
+
+class MarcarEntregadoView(APIView):
+    """
+    POST /api/pedidos/<pk>/entregado/
+    Ventas o Gerencia registra el retiro presencial: LISTO_RETIRAR → ENTREGADO
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        if request.user.rol not in ("ventas", "gerencia"):
+            return Response(
+                {"error": "Acción reservada para ventas o gerencia"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        pedido = get_object_or_404(Pedido, pk=pk)
+        if pedido.estado != Pedido.Estado.LISTO_RETIRAR:
+            return Response(
+                {"error": "Solo se pueden entregar pedidos listos para retirar"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        pedido.estado = Pedido.Estado.ENTREGADO
+        pedido.finalizado_en = timezone.now()
+        pedido.save()
+        return Response({"estado": pedido.get_estado_display()})
+
+
+class RegistrarSenaView(APIView):
+    """
+    POST /api/pedidos/<pk>/sena/
+    Ventas o Gerencia registra el cobro de la seña en efectivo (solo para con_receta).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        if request.user.rol not in ("ventas", "gerencia"):
+            return Response(
+                {"error": "Acción reservada para ventas o gerencia"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        pedido = get_object_or_404(Pedido, pk=pk)
+        if pedido.estado != Pedido.Estado.PENDIENTE_VALIDACION:
+            return Response(
+                {"error": "Solo se puede registrar seña en pedidos pendientes de validación."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not pedido.requiere_sena:
+            return Response(
+                {"error": "Este pedido no requiere seña."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if pedido.sena_pagada:
+            return Response(
+                {"error": "La seña ya fue registrada."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        pedido.sena_pagada = True
+        pedido.sena_pagada_en = timezone.now()
+        pedido.save(update_fields=["sena_pagada", "sena_pagada_en"])
+        return Response(
+            {
+                "ok": True,
+                "sena_monto": str(pedido.sena_monto),
+                "sena_pagada_en": pedido.sena_pagada_en.strftime("%d/%m/%Y %H:%M"),
+            }
+        )

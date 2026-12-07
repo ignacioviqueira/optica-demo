@@ -1,0 +1,321 @@
+{% extends "base.html" %}
+{% load static inventario_extras %}
+
+{% block title %}Inventario — Óptica Demo{% endblock %}
+
+{% block content %}
+
+<!-- ── Page header ──────────────────────────────────────────────── -->
+<div class="d-flex justify-content-between align-items-start mb-4 flex-wrap gap-3">
+  <div>
+    <h2 class="fw-bold mb-2">Gestión de inventario</h2>
+    {% if criticos %}
+      <div class="d-inline-flex align-items-center gap-2 rounded-2 px-3 py-2"
+           style="background:#fffbeb;border:1px solid #fcd34d;">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M9 4.09L2.09 16H15.91L9 4.09z" stroke="#d97706" stroke-width="1.6"
+                stroke-linejoin="round" fill="none"/>
+          <line x1="9" y1="9" x2="9" y2="12" stroke="#d97706" stroke-width="1.5"
+                stroke-linecap="round"/>
+          <circle cx="9" cy="14.5" r=".75" fill="#d97706"/>
+        </svg>
+        <span style="font-size:.82rem;font-weight:600;color:#92400e;">
+          {{ criticos }} producto{{ criticos|pluralize }} en stock crítico
+        </span>
+      </div>
+    {% else %}
+      <span class="text-muted text-xs d-block mt-1">
+        <svg width="12" height="12" viewBox="0 0 20 20" fill="currentColor"
+             aria-hidden="true" style="margin-top:-2px;">
+          <path fill-rule="evenodd"
+                d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0
+                   011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
+                clip-rule="evenodd"/>
+        </svg>
+        Stock general en orden
+      </span>
+    {% endif %}
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{% url 'inventario:actualizar_precios' %}?{{ request.GET.urlencode }}"
+       class="btn btn-outline-primary fw-semibold">
+      Actualizar precios
+    </a>
+    <a href="{% url 'inventario:nuevo' %}" class="btn btn-primary fw-semibold">
+      <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"
+           aria-hidden="true" class="me-1" style="margin-top:-2px;">
+        <path d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0
+                 110-2h5V4a1 1 0 011-1z"/>
+      </svg>
+      Nuevo producto
+    </a>
+  </div>
+</div>
+
+<!-- ── Filtros ──────────────────────────────────────────────────── -->
+<div class="card border-0 shadow-sm mb-3">
+  <div class="card-body py-3">
+    <form method="get" class="row g-3 align-items-end">
+      {% if orden %}<input type="hidden" name="orden" value="{{ orden }}">{% endif %}
+
+      <div class="col-md-3">
+        <label for="inv-q" class="kpi-label mb-1">Buscar</label>
+        <input type="search" id="inv-q" name="q" value="{{ q }}"
+               class="form-control form-control-sm"
+               placeholder="Nombre o marca…" autocomplete="off">
+      </div>
+
+      <div class="col-md-2">
+        <label for="inv-marca" class="kpi-label mb-1">Marca</label>
+        <select id="inv-marca" name="marca" class="form-select form-select-sm">
+          <option value="">Todas</option>
+          {% for m in marcas %}
+            <option value="{{ m }}" {% if m == marca_sel %}selected{% endif %}>{{ m }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="col-md-2">
+        <label for="inv-forma" class="kpi-label mb-1">Forma</label>
+        <select id="inv-forma" name="forma" class="form-select form-select-sm">
+          <option value="">Todas</option>
+          {% for f in formas %}
+            <option value="{{ f }}" {% if f == forma_sel %}selected{% endif %}>{{ f }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="col-md-2">
+        <label for="inv-material" class="kpi-label mb-1">Material</label>
+        <select id="inv-material" name="material" class="form-select form-select-sm">
+          <option value="">Todos</option>
+          {% for m in materiales %}
+            <option value="{{ m }}" {% if m == material_sel %}selected{% endif %}>{{ m }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="col-md-2">
+        <label for="inv-estado" class="kpi-label mb-1">Stock / estado</label>
+        <select id="inv-estado" name="estado" class="form-select form-select-sm">
+          <option value="">Todos</option>
+          <option value="critico" {% if estado_sel == "critico" %}selected{% endif %}>Stock crítico</option>
+          <option value="agotado" {% if estado_sel == "agotado" %}selected{% endif %}>Agotado</option>
+          <option value="activos" {% if estado_sel == "activos" %}selected{% endif %}>Activos</option>
+          <option value="baja" {% if estado_sel == "baja" %}selected{% endif %}>Dados de baja</option>
+        </select>
+      </div>
+
+      <div class="col-md-1 d-flex gap-2">
+        <button type="submit" class="btn btn-primary btn-sm flex-grow-1">Buscar</button>
+      </div>
+    </form>
+
+    <div class="mt-2 d-flex align-items-center gap-3">
+      <span class="text-muted text-xs">
+        {{ total_encontrados }} producto{{ total_encontrados|pluralize }} encontrado{{ total_encontrados|pluralize }}
+      </span>
+      {% if hay_filtros %}
+        <a href="{% url 'inventario:lista' %}" class="text-xs">Limpiar filtros</a>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- ── Tabla de productos ───────────────────────────────────────── -->
+<div class="card border-0 shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>
+            <a href="{{ orden_links.nombre }}" class="text-reset text-decoration-none">
+              Producto {% if orden == "nombre" %}▲{% elif orden == "-nombre" %}▼{% endif %}
+            </a>
+          </th>
+          <th>
+            <a href="{{ orden_links.marca }}" class="text-reset text-decoration-none">
+              Marca {% if orden == "marca" %}▲{% elif orden == "-marca" %}▼{% endif %}
+            </a>
+          </th>
+          <th>Forma / Material</th>
+          <th class="text-end">
+            <a href="{{ orden_links.precio }}" class="text-reset text-decoration-none">
+              Precio {% if orden == "precio" %}▲{% elif orden == "-precio" %}▼{% endif %}
+            </a>
+          </th>
+          <th class="text-center" title="Stock actual · mínimo para alerta">
+            <a href="{{ orden_links.stock }}" class="text-reset text-decoration-none">
+              Stock {% if orden == "stock" %}▲{% elif orden == "-stock" %}▼{% endif %}
+            </a>
+            <div style="font-size:.62rem;font-weight:400;opacity:.7;letter-spacing:.04em;">
+              actual · mín.
+            </div>
+          </th>
+          <th class="text-center">Estado</th>
+          <th class="text-center">Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in productos %}
+        <tr class="{% if not p.activo %}opacity-60{% endif %}">
+
+          <!-- Miniatura + nombre -->
+          <td>
+            <div class="d-flex align-items-center gap-2">
+              {% include "inventario/_miniatura.html" with producto=p %}
+              <div class="fw-semibold lh-tight">{{ p.nombre }}</div>
+            </div>
+          </td>
+
+          <td class="small">{{ p.marca }}</td>
+
+          <!-- Forma / Material -->
+          <td>
+            <span class="small text-body">{{ p.forma|default:"—" }}</span>
+            {% if p.material %}
+              <br><span class="text-muted text-xs">{{ p.material }}</span>
+            {% endif %}
+          </td>
+
+          <!-- Precio -->
+          <td class="text-end fw-semibold num">${{ p.precio|precio_ar }}</td>
+
+          <!-- Stock -->
+          <td class="text-center">
+            {% if p.stock_actual == 0 %}
+              <span class="badge bg-danger px-2 py-1">Agotado</span>
+            {% elif p.stock_critico %}
+              <span class="badge bg-warning text-dark px-2 py-1">
+                ⚠ {{ p.stock_actual }} u.
+              </span>
+            {% else %}
+              <span class="badge bg-success px-2 py-1">
+                {{ p.stock_actual }} u.
+              </span>
+            {% endif %}
+            <div class="text-muted mt-1" style="font-size:.7rem;">
+              mín. {{ p.stock_minimo }}
+            </div>
+          </td>
+
+          <!-- Estado activo -->
+          <td class="text-center">
+            {% if p.activo %}
+              <span class="badge bg-success badge-estado">Activo</span>
+            {% else %}
+              <span class="badge bg-secondary badge-estado">Dado de baja</span>
+            {% endif %}
+          </td>
+
+          <!-- Acciones -->
+          <td>
+            <div class="d-flex gap-1 justify-content-center flex-nowrap">
+              <a href="{% url 'inventario:editar' p.pk %}"
+                 class="btn btn-sm btn-outline-secondary" title="Editar producto">
+                Editar
+              </a>
+              {% if p.activo %}
+                <button type="button"
+                        class="btn btn-sm btn-outline-secondary text-nowrap"
+                        data-bs-toggle="modal" data-bs-target="#modal-baja"
+                        data-nombre="{{ p.nombre }}"
+                        data-action="{% url 'inventario:toggle' p.pk %}">
+                  Dar de baja
+                </button>
+              {% else %}
+                <form action="{% url 'inventario:toggle' p.pk %}" method="post" class="d-inline">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm btn-outline-success text-nowrap">
+                    Reactivar
+                  </button>
+                </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+
+        {% empty %}
+        <tr>
+          <td colspan="7">
+            <div class="empty-state">
+              <span class="empty-icon">{% if hay_filtros %}🔍{% else %}📦{% endif %}</span>
+              {% if hay_filtros %}
+                <p class="empty-title">Sin resultados</p>
+                <p class="empty-sub">Probá cambiar los filtros o el texto de búsqueda.</p>
+              {% else %}
+                <p class="empty-title">No hay productos registrados</p>
+                <p class="empty-sub">Usá el botón "Nuevo producto" para empezar.</p>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ── Paginación ───────────────────────────────────────────────── -->
+{% if productos.paginator.num_pages > 1 %}
+<nav class="mt-3" aria-label="Paginación de inventario">
+  <ul class="pagination pagination-sm justify-content-center mb-0">
+    {% if productos.has_previous %}
+      <li class="page-item">
+        <a class="page-link" href="?{% if qs_paginacion %}{{ qs_paginacion }}&{% endif %}page={{ productos.previous_page_number }}">‹ Anterior</a>
+      </li>
+    {% else %}
+      <li class="page-item disabled"><span class="page-link">‹ Anterior</span></li>
+    {% endif %}
+    <li class="page-item disabled">
+      <span class="page-link">Página {{ productos.number }} de {{ productos.paginator.num_pages }}</span>
+    </li>
+    {% if productos.has_next %}
+      <li class="page-item">
+        <a class="page-link" href="?{% if qs_paginacion %}{{ qs_paginacion }}&{% endif %}page={{ productos.next_page_number }}">Siguiente ›</a>
+      </li>
+    {% else %}
+      <li class="page-item disabled"><span class="page-link">Siguiente ›</span></li>
+    {% endif %}
+  </ul>
+</nav>
+{% endif %}
+
+<!-- ── Modal: confirmar baja ────────────────────────────────────── -->
+<div class="modal fade" id="modal-baja" tabindex="-1" aria-labelledby="modal-baja-titulo" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="post" id="form-baja" class="modal-content">
+      {% csrf_token %}
+      <div class="modal-header">
+        <h5 class="modal-title" id="modal-baja-titulo">Dar de baja el producto</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-2">
+          ¿Querés dar de baja <strong id="modal-baja-nombre"></strong>?
+        </p>
+        <p class="text-muted small mb-0">
+          El producto <strong>deja de verse en el catálogo</strong>, pero
+          <strong>no se borra</strong>: conserva su historial de ventas y podés
+          reactivarlo cuando quieras desde esta misma pantalla.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+        <button type="submit" class="btn btn-warning fw-semibold">Dar de baja</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById('modal-baja').addEventListener('show.bs.modal', function (e) {
+  var btn = e.relatedTarget;
+  document.getElementById('modal-baja-nombre').textContent = '«' + btn.dataset.nombre + '»';
+  document.getElementById('form-baja').action = btn.dataset.action;
+});
+</script>
+{% endblock %}

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}500 — Error interno · Óptica Demo{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-5 col-md-7 text-center py-5">
+
+    <!-- Ícono: triángulo de advertencia -->
+    <div class="mb-4" aria-hidden="true">
+      <svg width="72" height="64" viewBox="0 0 90 80" fill="none"
+           xmlns="http://www.w3.org/2000/svg">
+        <path d="M45 6 L84 74 H6 Z"
+              fill="#fffbeb" stroke="#f59e0b" stroke-width="4"
+              stroke-linejoin="round"/>
+        <path d="M45 30 V52" stroke="#f59e0b" stroke-width="5"
+              stroke-linecap="round"/>
+        <circle cx="45" cy="62" r="3.5" fill="#f59e0b"/>
+      </svg>
+    </div>
+
+    <!-- Código -->
+    <div class="fw-bold mb-1"
+         style="font-size:5rem;line-height:1;color:#f59e0b;font-variant-numeric:tabular-nums;
+                letter-spacing:-.04em;">
+      500
+    </div>
+
+    <h1 class="h3 fw-bold mb-2" style="color:#0f172a;">Error interno del servidor</h1>
+    <p class="text-muted mb-4" style="max-width:360px;margin:0 auto;">
+      Algo salió mal de nuestro lado. Intentá de nuevo en unos instantes.<br>
+      Si el problema persiste, contactá al administrador.
+    </p>
+
+    <!-- Acciones -->
+    <div class="d-flex gap-3 justify-content-center flex-wrap">
+      <a href="{% url 'catalogo:index' %}" class="btn btn-primary px-4 py-2">
+        Ir al inicio
+      </a>
+      <button type="button" onclick="location.reload()"
+              class="btn btn-outline-secondary px-4 py-2">
+        Reintentar
+      </button>
+    </div>
+
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,203 @@
+"""
+Modelos del ciclo de vida de los pedidos (HU-03, HU-08, HU-09, HU-10, HU-11).
+
+Flujo de estados de un pedido:
+    PENDIENTE_VALIDACION → EN_PROCESO → LISTO_RETIRAR → ENTREGADO
+                        ↘ RECHAZADO (con motivo y reposición de stock)
+
+El tipo de lente determina si se requiere seña y receta; la fabricación
+de cristales con prescripción implica un anticipo del 40 % para cubrir
+el costo de los lentes antes de la entrega.
+"""
+
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.conf import settings
+from django.core.validators import FileExtensionValidator
+from django.db import models
+from django.utils import timezone
+
+from apps.inventario.models import Producto
+
+# Porcentaje de seña para pedidos CON_RECETA (política comercial: 40 % del total)
+_SENA_PORCENTAJE = Decimal("0.40")
+
+
+class Receta(models.Model):
+    """
+    Prescripción óptica digitalizada al momento del checkout (HU-03).
+
+    Almacena los valores de corrección visual del cliente para que el
+    técnico óptico pueda fabricar los lentes sin necesitar la receta
+    física en papel.  El OI es opcional para soportar casos de
+    prescripción monocular y recetas antiguas que solo registran OD.
+    """
+
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="recetas",
+    )
+    # Ojo Derecho (OD): esfera en dioptrías (+/-), cilindro (siempre ≤ 0), eje en grados (0–180)
+    esfera_od = models.DecimalField(max_digits=5, decimal_places=2)
+    cilindro_od = models.DecimalField(max_digits=5, decimal_places=2)
+    eje_od = models.PositiveSmallIntegerField()
+    # Ojo Izquierdo (OI) — nullable: puede faltar en prescripciones monoculares o recetas antiguas
+    esfera_oi = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    cilindro_oi = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    eje_oi = models.PositiveSmallIntegerField(null=True, blank=True)
+    # DNP (distancia naso-pupilar total en mm): determina el centrado de los lentes
+    dnp = models.DecimalField(max_digits=5, decimal_places=2)
+    fecha_emision = models.DateField()
+
+    class Meta:
+        verbose_name = "Receta"
+        verbose_name_plural = "Recetas"
+        ordering = ["-fecha_emision"]
+
+    def __str__(self):
+        return f"Receta #{self.pk} — {self.usuario} ({self.fecha_emision})"
+
+    @property
+    def tiene_oi(self) -> bool:
+        """True si los tres campos del Ojo Izquierdo están cargados."""
+        return (
+            self.esfera_oi is not None and self.cilindro_oi is not None and self.eje_oi is not None
+        )
+
+
+class Pedido(models.Model):
+    """
+    Transacción comercial que agrupa uno o más armazones/cristales (HU-08, HU-09, HU-10).
+
+    La máquina de estados es lineal:
+        PENDIENTE → EN_PROCESO → LISTO_RETIRAR → ENTREGADO
+    con rama de falla:
+        PENDIENTE → RECHAZADO (Ventas lo rechaza con motivo; se repone el stock)
+
+    Los pedidos CON_RECETA generan una seña del 40 % antes de fabricar porque
+    el costo de los cristales es irrecuperable si el cliente no retira.
+    """
+
+    class Estado(models.TextChoices):
+        """Estados del ciclo de vida. El orden coincide con el flujo operativo."""
+
+        PENDIENTE_VALIDACION = "pendiente_validacion", "Confirmado - Pendiente de Validación"
+        EN_PROCESO = "en_proceso", "En Proceso de Armado"
+        LISTO_RETIRAR = "listo_retirar", "Listo para Retirar"
+        ENTREGADO = "entregado", "Entregado"
+        RECHAZADO = "rechazado", "Rechazado"
+
+    class TipoLente(models.TextChoices):
+        """
+        Determina el flujo comercial y técnico del pedido.
+        CON_RECETA es el único tipo que requiere seña y digitalización de receta.
+        Los demás son ventas de armazón sin trabajo de laboratorio.
+        """
+
+        CON_RECETA = "con_receta", "Con receta"
+        FILTRO_AZUL = "filtro_azul", "Filtro de luz azul"
+        DESCANSO = "descanso", "Lentes de descanso"
+        RECAMBIO = "recambio", "Recambio de armazón"
+        NEUTRO = "neutro", "Lente neutro (sin aumento)"
+
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="pedidos",
+    )
+    fecha = models.DateTimeField(default=timezone.now)
+    total = models.DecimalField(max_digits=12, decimal_places=2)
+    estado = models.CharField(
+        max_length=25,
+        choices=Estado.choices,
+        default=Estado.PENDIENTE_VALIDACION,
+    )
+    receta = models.ForeignKey(
+        Receta,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pedidos",
+    )
+    # Foto o PDF de receta en papel: alternativa cuando el cliente no tiene los datos numéricos
+    receta_imagen = models.FileField(
+        upload_to="recetas/",
+        null=True,
+        blank=True,
+        verbose_name="Imagen de receta",
+        validators=[FileExtensionValidator(["jpg", "jpeg", "png", "pdf"])],
+    )
+    tipo_lente = models.CharField(
+        max_length=20,
+        choices=TipoLente.choices,
+        blank=True,
+        default="",
+    )
+    # Seña: anticipo del 40 % cobrado en efectivo antes de enviar a laboratorio
+    sena_pagada = models.BooleanField(default=False)
+    sena_pagada_en = models.DateTimeField(null=True, blank=True)
+    motivo_rechazo = models.TextField(blank=True)
+    # Consentimiento del cliente para procesar su receta (dato de salud sensible).
+    # Obligatorio en el checkout cuando tipo_lente == CON_RECETA (HU-03).
+    consentimiento_receta_en = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Consentimiento de receta otorgado el",
+    )
+    # Momento en que el pedido llegó a un estado final (ENTREGADO/RECHAZADO).
+    # Es la referencia para la política de retención de recetas (purgar_recetas):
+    # se cuenta "desde la entrega", no desde la fecha de creación del pedido.
+    finalizado_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Pedido"
+        verbose_name_plural = "Pedidos"
+        ordering = ["-fecha"]
+
+    def __str__(self):
+        return f"Pedido #{self.pk} — {self.usuario} [{self.get_estado_display()}]"
+
+    @property
+    def requiere_sena(self) -> bool:
+        """Solo los pedidos con receta requieren seña; los demás se pagan al retirar."""
+        return self.tipo_lente == self.TipoLente.CON_RECETA
+
+    @property
+    def sena_monto(self) -> Decimal:
+        """40 % del total redondeado al peso entero (política comercial de la óptica)."""
+        if not self.requiere_sena:
+            return Decimal("0")
+        return (self.total * _SENA_PORCENTAJE).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+    @property
+    def saldo(self) -> Decimal:
+        """Monto restante a cobrar al momento de la entrega (total − seña)."""
+        return self.total - self.sena_monto
+
+
+class DetallePedido(models.Model):
+    """
+    Línea de un pedido: armazón, cantidad y precio congelado al momento de la venta.
+
+    El precio_unitario se copia del catálogo al crear el pedido para que cambios
+    futuros en el precio del producto no alteren el total histórico.
+    Se usa PROTECT en el FK de producto para evitar borrar un producto que tiene
+    historial de ventas; en cambio se da de baja lógica (activo=False).
+    """
+
+    pedido = models.ForeignKey(Pedido, on_delete=models.CASCADE, related_name="detalles")
+    producto = models.ForeignKey(Producto, on_delete=models.PROTECT, related_name="detalles")
+    cantidad = models.PositiveIntegerField()
+    precio_unitario = models.DecimalField(max_digits=10, decimal_places=2)
+
+    class Meta:
+        verbose_name = "Detalle de Pedido"
+        verbose_name_plural = "Detalles de Pedido"
+
+    def __str__(self):
+        return f"{self.cantidad}× {self.producto} @ ${self.precio_unitario}"
+
+    @property
+    def subtotal(self) -> Decimal:
+        return self.cantidad * self.precio_unitario

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}403 — Acceso denegado · Óptica Demo{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-5 col-md-7 text-center py-5">
+
+    <!-- Ícono: candado -->
+    <div class="mb-4" aria-hidden="true">
+      <svg width="64" height="64" viewBox="0 0 64 64" fill="none"
+           xmlns="http://www.w3.org/2000/svg">
+        <rect x="10" y="28" width="44" height="32" rx="6"
+              fill="#eff6ff" stroke="#2563eb" stroke-width="3.5"/>
+        <path d="M20 28v-8a12 12 0 0 1 24 0v8"
+              stroke="#2563eb" stroke-width="3.5"
+              stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="32" cy="44" r="4" fill="#2563eb"/>
+        <path d="M32 48v6" stroke="#2563eb" stroke-width="3"
+              stroke-linecap="round"/>
+      </svg>
+    </div>
+
+    <!-- Código -->
+    <div class="fw-bold mb-1"
+         style="font-size:5rem;line-height:1;color:#2563eb;font-variant-numeric:tabular-nums;
+                letter-spacing:-.04em;">
+      403
+    </div>
+
+    <h1 class="h3 fw-bold mb-2" style="color:#0f172a;">Acceso denegado</h1>
+    <p class="text-muted mb-4" style="max-width:340px;margin:0 auto;">
+      No tenés permiso para acceder a esta página.<br>
+      Si creés que es un error, iniciá sesión con la cuenta correcta.
+    </p>
+
+    <!-- Acciones -->
+    <div class="d-flex gap-3 justify-content-center flex-wrap">
+      <a href="{% url 'catalogo:index' %}" class="btn btn-primary px-4 py-2">
+        Ir al inicio
+      </a>
+      <button type="button" onclick="history.back()"
+              class="btn btn-outline-secondary px-4 py-2">
+        ← Volver
+      </button>
+    </div>
+
+  </div>
+</div>
+{% endblock %}

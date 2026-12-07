@@ -1,0 +1,23 @@
+{% comment %}
+Miniatura de producto (64x40, proporción 8:5 como las fotos de armazones). Usa
+Producto.imagen_url (resuelve static vs media en el modelo). Las fotos suelen ser
+armazones finos sobre fondo casi blanco: se muestran sin padding y SIN filtros CSS
+(un filtro de contraste borraba las monturas claras). Sin imagen: ícono neutro.
+{% endcomment %}
+{% if producto.imagen_url %}
+  <img src="{{ producto.imagen_url }}" alt="{{ producto.nombre }}"
+       width="64" height="40"
+       class="rounded border flex-shrink-0 bg-white"
+       style="object-fit:contain;"
+       loading="lazy">
+{% else %}
+  <div class="bg-light border rounded d-flex align-items-center justify-content-center
+              flex-shrink-0 text-secondary"
+       style="width:64px;height:40px;" title="Sin imagen" aria-label="Sin imagen">
+    <svg width="26" height="14" viewBox="0 0 32 16" fill="none" aria-hidden="true">
+      <rect x="1" y="2" width="12" height="12" rx="6" stroke="currentColor" stroke-width="2"/>
+      <rect x="19" y="2" width="12" height="12" rx="6" stroke="currentColor" stroke-width="2"/>
+      <path d="M13 8h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+  </div>
+{% endif %}

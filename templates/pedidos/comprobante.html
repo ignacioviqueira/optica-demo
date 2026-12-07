@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% load inventario_extras %}
+{% block title %}Pedido #{{ pedido.pk }} — Óptica Demo{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+
+    <!-- Banner -->
+    <div class="text-center mb-4">
+      <div class="display-5 mb-2 text-success">✓</div>
+      <h3 class="fw-bold">¡Pedido registrado!</h3>
+      <p class="text-muted">Tu pedido está pendiente de validación por el equipo de ventas.</p>
+    </div>
+
+    <!-- Timeline -->
+    <div class="card border-0 shadow-sm mb-4">
+      <div class="card-body px-4 pt-3 pb-2">
+        {% include "pedidos/_timeline.html" with estado=pedido.estado %}
+      </div>
+    </div>
+
+    <!-- Comprobante -->
+    <div class="card border-0 shadow-sm mb-4">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>Comprobante de pedido</span>
+        {% include "pedidos/_badge_estado.html" with estado=pedido.estado %}
+      </div>
+      <div class="card-body">
+        <div class="row g-3 mb-3">
+          <div class="col-sm-6">
+            <div class="text-muted small mb-1">N° de pedido</div>
+            <div class="fw-semibold">#{{ pedido.pk|stringformat:"05d" }}</div>
+          </div>
+          <div class="col-sm-6">
+            <div class="text-muted small mb-1">Fecha</div>
+            <div>{{ pedido.fecha|date:"d/m/Y H:i" }}</div>
+          </div>
+          <div class="col-sm-6">
+            <div class="text-muted small mb-1">Total</div>
+            <div class="fw-bold fs-5">${{ pedido.total|precio_ar }}</div>
+          </div>
+          <div class="col-sm-6">
+            <div class="text-muted small mb-1">Pago</div>
+            {% if pedido.requiere_sena %}
+            <div class="small">Seña (40%) en el local + saldo al retirar</div>
+            {% else %}
+            <div class="small">Presencial al retirar en el local</div>
+            {% endif %}
+          </div>
+          <div class="col-sm-6">
+            <div class="text-muted small mb-1">Tipo de lente</div>
+            <div>
+              {% if pedido.tipo_lente %}
+                <span class="badge rounded-pill fw-semibold"
+                      style="background:#eff6ff;color:#1d4ed8;font-size:.75rem;">
+                  {{ pedido.get_tipo_lente_display }}
+                </span>
+              {% else %}
+                <span class="text-muted small">—</span>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+
+        <!-- Desglose seña (solo con receta) -->
+        {% if pedido.requiere_sena %}
+        <div class="rounded-2 border px-3 py-2 mb-3" style="background:#fffbeb;">
+          <div class="kpi-label mb-2">Desglose de pago</div>
+          <div class="d-flex justify-content-between small mb-1">
+            <span class="text-muted">Total del pedido:</span>
+            <span class="fw-semibold">${{ pedido.total|precio_ar }}</span>
+          </div>
+          <div class="d-flex justify-content-between small mb-1">
+            <span class="text-muted">Seña (40%) — efectivo en el local:</span>
+            <span class="fw-semibold" style="color:#b45309;">${{ pedido.sena_monto|precio_ar }}</span>
+          </div>
+          <div class="d-flex justify-content-between small border-top pt-1 mt-1">
+            <span class="fw-semibold">Saldo al retirar:</span>
+            <span class="fw-bold">${{ pedido.saldo|precio_ar }}</span>
+          </div>
+          <p class="text-muted mt-2 mb-0" style="font-size:.72rem;">
+            Los lentes recetados requieren una seña del 40% para iniciar la fabricación.
+            El saldo se abona al retirar.
+          </p>
+        </div>
+        {% endif %}
+
+        {% if pedido.estado == "pendiente_validacion" %}
+        <div class="alert alert-info py-2 small mb-3">
+          {% if pedido.requiere_sena %}
+            Pasá por el local para abonar la seña e iniciar la fabricación.
+            Te avisaremos cuando estén listos.
+          {% else %}
+            El pago se realiza de forma presencial al retirar el pedido en el local.
+            Te avisaremos cuando esté listo para retirar.
+          {% endif %}
+        </div>
+        {% elif pedido.estado == "en_proceso" %}
+        <div class="alert alert-info py-2 small mb-3">
+          Tu pedido está en proceso de fabricación. Te avisaremos cuando esté listo para retirar.
+        </div>
+        {% elif pedido.estado == "listo_retirar" %}
+        <div class="alert alert-info py-2 small mb-3">
+          Tu pedido está listo para retirar. El pago se realiza de forma presencial en el local.
+        </div>
+        {% endif %}
+
+        <hr class="my-3">
+
+        <h6 class="fw-semibold mb-2">Productos</h6>
+        <table class="table table-sm">
+          <thead class="table-light">
+            <tr>
+              <th>Producto</th>
+              <th class="text-center">Cant.</th>
+              <th class="text-end">Subtotal</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for d in pedido.detalles.all %}
+            <tr>
+              <td>{{ d.producto.nombre }}</td>
+              <td class="text-center">{{ d.cantidad }}</td>
+              <td class="text-end">${{ d.subtotal|precio_ar }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot class="fw-bold">
+            <tr>
+              <td colspan="2" class="text-end">Total:</td>
+              <td class="text-end">${{ pedido.total|precio_ar }}</td>
+            </tr>
+          </tfoot>
+        </table>
+
+        {% if pedido.tipo_lente == "con_receta" %}
+          {% if pedido.consentimiento_receta_en %}
+          <p class="text-muted small mt-2 mb-1">
+            Consentimiento otorgado el {{ pedido.consentimiento_receta_en|date:"d/m/Y" }}
+          </p>
+          {% endif %}
+          {% if pedido.receta %}
+          <div class="rounded-2 border px-3 py-2 mt-2" style="background:#f8fafc;">
+            <div class="kpi-label mb-2">Prescripción</div>
+            <table class="table table-sm mb-1">
+              <thead class="table-light">
+                <tr>
+                  <th style="width:3rem;"></th>
+                  <th>Esfera</th>
+                  <th>Cilindro</th>
+                  <th>Eje</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="fw-semibold text-muted small">OD</td>
+                  <td>{{ pedido.receta.esfera_od }}</td>
+                  <td>{{ pedido.receta.cilindro_od }}</td>
+                  <td>{{ pedido.receta.eje_od }}°</td>
+                </tr>
+                {% if pedido.receta.tiene_oi %}
+                <tr>
+                  <td class="fw-semibold text-muted small">OI</td>
+                  <td>{{ pedido.receta.esfera_oi }}</td>
+                  <td>{{ pedido.receta.cilindro_oi }}</td>
+                  <td>{{ pedido.receta.eje_oi }}°</td>
+                </tr>
+                {% endif %}
+              </tbody>
+            </table>
+            <div class="d-flex gap-4 small text-muted">
+              <span>DNP: <span class="fw-semibold text-dark">{{ pedido.receta.dnp }} mm</span></span>
+              <span>Emisión: <span class="fw-semibold text-dark">{{ pedido.receta.fecha_emision }}</span></span>
+            </div>
+          </div>
+          {% elif pedido.receta_imagen %}
+          <div class="alert alert-success py-2 mt-2 small">
+            ✓ Imagen de receta adjunta al pedido.
+            <a href="{% url 'pedidos:receta_imagen' pedido.pk %}" target="_blank">Ver imagen</a>
+          </div>
+          {% else %}
+          <div class="alert alert-warning py-2 mt-2 small">
+            Receta no adjuntada — presentala al retirar el pedido.
+          </div>
+          {% endif %}
+        {% elif pedido.tipo_lente %}
+        <div class="alert alert-light border py-2 mt-2 small text-muted">
+          {{ pedido.get_tipo_lente_display }} — no requiere receta de graduación.
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Acciones -->
+    <div class="d-flex gap-2 justify-content-center">
+      <a href="{% url 'pedidos:historial' %}" class="btn btn-outline-primary">
+        Mis pedidos
+      </a>
+      <a href="{% url 'catalogo:index' %}" class="btn btn-primary">
+        Seguir comprando
+      </a>
+    </div>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+localStorage.removeItem("carrito");
+const badge = document.getElementById("badge-carrito");
+if (badge) { badge.textContent = "0"; badge.classList.add("d-none"); }
+</script>
+{% endblock %}

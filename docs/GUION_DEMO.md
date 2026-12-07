@@ -1,0 +1,169 @@
+# Guion de demo en vivo (9 minutos)
+
+Recorrido: cliente → catálogo/filtros → detalle → prueba virtual → pedido "Con receta" →
+Ventas valida la receta → seña → mail en MailHog → orden de trabajo PDF → listo → entregado →
+inventario y precios → dashboard.
+
+| # | Tramo | Duración | Reloj al terminar |
+|---|---|---|---|
+| 1 | Login cliente | 0:20 | 0:20 |
+| 2 | Catálogo y filtros | 0:40 | 1:00 |
+| 3 | Detalle de producto | 0:25 | 1:25 |
+| 4 | **Prueba virtual** | 2:00 | 3:25 |
+| 5 | Pedido con receta | 1:20 | 4:45 |
+| 6 | Ventas valida | 1:10 | 5:55 |
+| 7 | Mail en MailHog | 0:25 | 6:20 |
+| 8 | Orden de trabajo y listo | 0:45 | 7:05 |
+| 9 | Entregado | 0:15 | 7:20 |
+| 10 | Inventario y precios | 1:10 | 8:30 |
+| 11 | Dashboard y cierre | 0:30 | **9:00** |
+
+> Los tiempos son el presupuesto de cada tramo, con la explicación hablada incluida. Los clics
+> solos, automatizados, llevan menos de 2 minutos. Ensayalo con cronómetro y ajustá.
+>
+> **Si vas atrasado** (más de 6:30 al llegar al tramo 7): salteá MailHog o el PDF, y en el
+> inventario mostrá solo el historial de la actualización.
+
+## Antes de arrancar
+
+1. **Con internet, días antes:** `docker compose up --build` para construir la imagen y
+   descargar `postgres`, `n8n` y `mailhog`. Ejecutalo desde una terminal parada en `C:\...`
+   con **mayúscula**: con `c:\...` el build falla con `additional privileges requested`.
+2. **El día de la defensa, para empezar con datos limpios** (un rato antes):
+   ```bash
+   docker compose down -v
+   docker compose up        # sin --build
+   ```
+   Esperá `[entrypoint] Iniciando servidor...`. Si tenés que apagar la máquina, usá
+   `docker compose stop` y después `docker compose up`: los datos se conservan.
+3. Desconectá la red y mencionalo al empezar: todo funciona sin internet.
+4. Chrome o Edge, zoom 100 %, con estas pestañas:
+   - `http://localhost:8000` — la app.
+   - `http://localhost:8025` — MailHog.
+   - Un explorador de archivos en `docs/demo/` (fotos y receta de ejemplo).
+5. Credenciales:
+
+   | Rol | Email | Contraseña |
+   |---|---|---|
+   | Cliente | `cliente@optica.demo` | `Cliente@123` |
+   | Ventas | `ventas@optica.demo` | `Ventas@123` |
+   | Gerencia | `gerencia@optica.demo` | `Gerencia@123` |
+
+6. **Plan B** (si falla la creación del pedido en vivo): el seed deja un pedido "Con receta"
+   **Pendiente de Validación**, con imagen, consentimiento y sin seña, a nombre de
+   `cliente@optica.demo`. Saltá al tramo 6 y buscalo por ese email.
+
+---
+
+## 1. Cliente — login (0:20)
+
+- `http://localhost:8000` → **Iniciar sesión** con `cliente@optica.demo`.
+- Decí: *"Cada rol aterriza en su pantalla; el cliente entra al catálogo."*
+
+## 2. Catálogo y filtros (0:40)
+
+- Panel lateral: filtrá por marca **Ray-Ban** → "8 modelos". Mencioná los demás filtros
+  (forma, material, precio). HU-04 / HU-05.
+
+## 3. Detalle de producto (0:25)
+
+- Abrí **Wayfarer Ease** ($121.000). Mostrá la ficha técnica y las fotos.
+- Señalá **Prueba Virtual** y **Añadir al carrito**.
+
+## 4. Prueba virtual — VTO (2:00, el corazón de la demo)
+
+- Clic en **Prueba Virtual**. La carga está **deshabilitada** hasta aceptar el consentimiento.
+- Resumí el aviso: es orientativa, no reemplaza la medición óptica, y la foto se procesa
+  **solo en el navegador**, nunca se sube al servidor.
+- Tildá el consentimiento y subí `docs/demo/foto-rostro-3.jpg` (la más frontal; `-1` y `-2`
+  de repuesto). Esperá el cartel **"Rostro y ojos detectados"**.
+- Explicá: detección Haar de rostro y ojos → escala por distancia interpupilar y rotación por
+  el eje ocular (HU-06 / HU-07). Mové un poco los sliders de ajuste fino.
+- Probá otro armazón desde las miniaturas de la derecha, y volvé a **Wayfarer Ease**.
+- **Añadir al carrito** → registra el evento de conversión (HU-13).
+
+## 5. Pedido "Con receta" (1:20)
+
+- **Carrito** → **Confirmar pedido**.
+- Tipo de lente **Con receta**. Completá:
+
+  | | Esfera | Cilindro | Eje |
+  |---|---|---|---|
+  | OD | -2.50 | -0.75 | 170 |
+  | OI | -2.25 | -0.50 | 175 |
+
+  DNP **64**, fecha de emisión **15/01/2026**.
+- Subí `docs/demo/receta-ejemplo.jpg`.
+- Tildá la autorización de uso de la receta: sin eso el pedido no se confirma.
+- Si preguntan por el precio: *"se toma siempre de la base al confirmar; si cambió desde que
+  entró al carrito, el sistema avisa y pide confirmar de nuevo."*
+- Confirmá → comprobante con estado **Pendiente de Validación**, seña del 40 % y
+  "Consentimiento otorgado el …". **Anotá el número de pedido.**
+
+## 6. Ventas valida la receta (1:10)
+
+- Salir → entrar con `ventas@optica.demo` → **panel operativo**.
+- Buscá por `cliente@optica.demo` y abrí el pedido.
+- Mostrá los datos OD/OI, la **imagen de la receta** (vista protegida: solo el dueño, Ventas y
+  Gerencia) y el consentimiento.
+- **Registrar seña en efectivo** (pago simulado) → **Validar pedido → En Proceso**.
+- Decí: *"Al confirmar el pedido el stock se descuenta de forma atómica; dos clientes no
+  pueden llevarse la última unidad."*
+
+## 7. Mail en MailHog (0:25)
+
+- Pestaña de MailHog → correo *"Tu pedido #… está en proceso"*. Lo dispara el webhook a n8n.
+
+## 8. Orden de trabajo y listo (0:45)
+
+- Salir → entrar con `gerencia@optica.demo` → **Pedidos** → el mismo pedido.
+- **Generar orden de trabajo (PDF)**: QR, datos del cliente y prescripción.
+- Volvé a la pestaña del pedido → **Marcar como Listo para Retirar**.
+
+## 9. Entregado (0:15)
+
+- **Marcar como Entregado** (Gerencia también puede) → la línea de tiempo queda completa.
+
+## 10. Inventario y actualización de precios (1:10)
+
+- **Inventario** → buscá **Ray-Ban**: "8 productos encontrados". Nombrá filtros, orden por
+  columna y paginación.
+- **Actualizar precios** (se lleva los filtros):
+  1. Con Ray-Ban filtrado, tildá la casilla del encabezado → "8 armazones seleccionados".
+  2. Cambiá la marca a **Oakley**: la selección no se pierde. Tildá uno → "9".
+  3. **Aumento**, porcentaje **10**. En pantalla se lee *"Los precios se redondean a la
+     centena más cercana"*: no hay nada que elegir.
+- **Vista previa** (todavía no se guarda nada) → **Confirmar** → "Se actualizaron 9 precios".
+- Volvé a **Actualizar precios** → "Últimas actualizaciones" → **Ver detalle**: precio
+  anterior y nuevo de cada armazón.
+- Remate: *"El pedido que acabamos de entregar sigue diciendo $121.000: el precio queda
+  congelado al momento de la venta."*
+
+## 11. Dashboard y cierre (0:30)
+
+- **Dashboard**: ventas, pedidos, ticket promedio, clientes nuevos, conversión del VTO,
+  gráfico de ventas y alertas de stock crítico.
+
+> Después de la demo quedan precios y pedidos modificados. Para repetirla desde cero:
+> `docker compose down -v` y `docker compose up`.
+
+---
+
+## Qué se revisó (cierre previo a la defensa)
+
+Sobre una instancia recién creada con `docker compose down -v`:
+
+- **Recorrido en Chrome (headless, todos los dominios externos bloqueados):** los 11 tramos,
+  con la detección facial real sobre las 3 fotos de `docs/demo/`, la carga de la receta, el
+  PDF, MailHog, la actualización de precios y los gráficos. No hubo pedidos de red fuera de
+  `localhost` ni excepciones de JavaScript.
+- **Casos de borde en el navegador:** carrito con un precio viejo (avisa y pide confirmar de
+  nuevo), pedido sin receta, "atrás" y confirmar otra vez una actualización de precios, y
+  guardar un producto.
+- **Lado servidor con la red de Docker aislada** (`internal: true`): login, pedido con receta,
+  acceso protegido a la imagen, seña, validación, webhook → n8n → MailHog, PDF, entrega,
+  inventario, dashboard y los dos flujos de n8n (pedido validado y stock crítico).
+- **No se probó:** el arrastrar y soltar (los archivos se cargaron por el selector), la cámara,
+  ni `up --build` con la red física desconectada. Por eso el día de la defensa conviene
+  `docker compose up` sin `--build`.
+- Las interfaces de MailHog y n8n son de terceros y están en inglés.

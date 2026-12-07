@@ -1,0 +1,82 @@
+{% comment %}Include: timeline/stepper del ciclo de vida de un pedido. Var: estado{% endcomment %}
+{% if estado == "rechazado" %}
+<div class="d-flex align-items-center gap-2 rounded-3 px-3 py-2 mb-4"
+     style="background:#fee2e2;border:1px solid #fca5a5;">
+  <span style="color:#991b1b;font-size:1rem;line-height:1;">✕</span>
+  <span style="color:#991b1b;font-weight:600;font-size:.875rem;">Pedido rechazado</span>
+</div>
+{% else %}
+<div class="pedido-timeline">
+
+  {# Paso 1 — Registrado #}
+  {% if estado == "en_proceso" or estado == "listo_retirar" or estado == "entregado" %}
+  <div class="pt-step pt-done">
+    <div class="pt-circle">✓</div>
+    <span class="pt-label">Confirmado</span>
+  </div>
+  <div class="pt-connector pt-conn-done"></div>
+  {% else %}
+  <div class="pt-step pt-active">
+    <div class="pt-circle">1</div>
+    <span class="pt-label">Confirmado</span>
+  </div>
+  <div class="pt-connector"></div>
+  {% endif %}
+
+  {# Paso 2 — En proceso #}
+  {% if estado == "listo_retirar" or estado == "entregado" %}
+  <div class="pt-step pt-done">
+    <div class="pt-circle">✓</div>
+    <span class="pt-label">En proceso</span>
+  </div>
+  <div class="pt-connector pt-conn-done"></div>
+  {% elif estado == "en_proceso" %}
+  <div class="pt-step pt-active">
+    <div class="pt-circle">2</div>
+    <span class="pt-label">En proceso</span>
+  </div>
+  <div class="pt-connector"></div>
+  {% else %}
+  <div class="pt-step pt-pending">
+    <div class="pt-circle">2</div>
+    <span class="pt-label">En proceso</span>
+  </div>
+  <div class="pt-connector"></div>
+  {% endif %}
+
+  {# Paso 3 — Listo para retirar #}
+  {% if estado == "entregado" %}
+  <div class="pt-step pt-done">
+    <div class="pt-circle">✓</div>
+    <span class="pt-label">Listo para&nbsp;retirar</span>
+  </div>
+  <div class="pt-connector pt-conn-done"></div>
+  {% elif estado == "listo_retirar" %}
+  <div class="pt-step pt-active">
+    <div class="pt-circle">3</div>
+    <span class="pt-label">Listo para&nbsp;retirar</span>
+  </div>
+  <div class="pt-connector"></div>
+  {% else %}
+  <div class="pt-step pt-pending">
+    <div class="pt-circle">3</div>
+    <span class="pt-label">Listo para&nbsp;retirar</span>
+  </div>
+  <div class="pt-connector"></div>
+  {% endif %}
+
+  {# Paso 4 — Entregado #}
+  {% if estado == "entregado" %}
+  <div class="pt-step pt-done">
+    <div class="pt-circle">✓</div>
+    <span class="pt-label">Entregado</span>
+  </div>
+  {% else %}
+  <div class="pt-step pt-pending">
+    <div class="pt-circle">4</div>
+    <span class="pt-label">Entregado</span>
+  </div>
+  {% endif %}
+
+</div>
+{% endif %}

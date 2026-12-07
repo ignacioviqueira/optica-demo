@@ -1,0 +1,453 @@
+{% extends "base.html" %}
+{% load static %}
+{% load inventario_extras %}
+{% block title %}Dashboard — Óptica Demo{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+
+  <!-- ── Sidebar ──────────────────────────────────────────────────────────── -->
+  <div class="col-12 col-md-3 col-xl-2">
+
+    <!-- Período -->
+    <div class="card border-0 shadow-sm mb-3">
+      <div class="card-header">Período</div>
+      <div class="card-body p-2">
+        <div class="d-grid gap-1">
+          {% for p, label in periodos %}
+          <a href="?periodo={{ p }}"
+             class="btn btn-sm {% if periodo == p %}btn-primary{% else %}btn-outline-secondary{% endif %}
+                    fw-medium">
+            {{ label }}
+          </a>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Navegación rápida -->
+    <div class="list-group list-group-flush shadow-sm rounded mb-3">
+      <a href="#kpis"      class="list-group-item list-group-item-action py-2 text-2xs fw-medium">KPIs</a>
+      <a href="#ventas"    class="list-group-item list-group-item-action py-2 text-2xs fw-medium">Ventas</a>
+      <a href="#productos" class="list-group-item list-group-item-action py-2 text-2xs fw-medium">Productos</a>
+      <a href="#vto"       class="list-group-item list-group-item-action py-2 text-2xs fw-medium">VTO</a>
+      <a href="#stock"     class="list-group-item list-group-item-action py-2 text-2xs fw-medium">Stock</a>
+      <a href="#recientes" class="list-group-item list-group-item-action py-2 text-2xs fw-medium">Recientes</a>
+    </div>
+
+    <!-- Exportar -->
+    <a href="{% url 'dashboard:export_csv' %}?periodo={{ periodo }}"
+       class="btn btn-outline-success btn-sm w-100 fw-medium">
+      ↓ Exportar CSV
+    </a>
+  </div>
+
+  <!-- ── Contenido principal ─────────────────────────────────────────────── -->
+  <div class="col-12 col-md-9 col-xl-10">
+
+    <!-- Header de página -->
+    <div class="d-flex justify-content-between align-items-start mb-4">
+      <div>
+        <h2 class="fw-bold mb-1">Dashboard gerencial</h2>
+        <p class="text-xs text-muted mb-0">
+          {% if fecha_inicio %}
+            {{ fecha_inicio|date:"d/m/Y" }} – {{ fecha_fin|date:"d/m/Y" }}
+          {% else %}
+            Todo el período registrado
+          {% endif %}
+        </p>
+      </div>
+    </div>
+
+    <!-- ── KPIs ────────────────────────────────────────────────────────────── -->
+    <div class="row g-3 mb-4" id="kpis">
+
+      <!-- Ventas totales -->
+      <div class="col-6 col-md-4">
+        <div class="card border-0 shadow-sm kpi-card kpi-primary h-100">
+          <div class="card-body p-4">
+            <div class="d-flex align-items-center gap-2 mb-3">
+              <div class="kpi-icon bg-primary bg-opacity-10 text-primary">💰</div>
+              <span class="kpi-label">Ventas totales</span>
+            </div>
+            <div class="kpi-value text-primary">${{ ventas_total|precio_ar }}</div>
+            <div class="kpi-sub">{{ volumen_pedidos }} pedido{{ volumen_pedidos|pluralize }}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pedidos (concretados, excluye rechazados) -->
+      <div class="col-6 col-md-4">
+        <div class="card border-0 shadow-sm kpi-card kpi-success h-100">
+          <div class="card-body p-4">
+            <div class="d-flex align-items-center gap-2 mb-3">
+              <div class="kpi-icon bg-success bg-opacity-10 text-success">📦</div>
+              <span class="kpi-label">Pedidos</span>
+            </div>
+            <div class="kpi-value text-success">{{ volumen_pedidos }}</div>
+            <div class="kpi-sub">{{ pedidos_rechazados_count }} rechazado{{ pedidos_rechazados_count|pluralize }}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Ticket promedio -->
+      <div class="col-6 col-md-4">
+        <div class="card border-0 shadow-sm kpi-card kpi-purple h-100">
+          <div class="card-body p-4">
+            <div class="d-flex align-items-center gap-2 mb-3">
+              <div class="kpi-icon" style="background:rgba(124,58,237,.1);color:#7c3aed;">🧾</div>
+              <span class="kpi-label">Ticket promedio</span>
+            </div>
+            <div class="kpi-value" style="color:#7c3aed;">${{ ticket_promedio|precio_ar }}</div>
+            <div class="kpi-sub">por pedido concretado</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Clientes nuevos -->
+      <div class="col-6 col-md-4">
+        <div class="card border-0 shadow-sm kpi-card kpi-info h-100">
+          <div class="card-body p-4">
+            <div class="d-flex align-items-center gap-2 mb-3">
+              <div class="kpi-icon bg-info bg-opacity-10 text-info">👤</div>
+              <span class="kpi-label">Clientes nuevos</span>
+            </div>
+            <div class="kpi-value text-info">{{ clientes_nuevos }}</div>
+            <div class="kpi-sub">registros en el período</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tasa de rechazo -->
+      <div class="col-6 col-md-4">
+        <div class="card border-0 shadow-sm kpi-card kpi-danger h-100">
+          <div class="card-body p-4">
+            <div class="d-flex align-items-center gap-2 mb-3">
+              <div class="kpi-icon bg-danger bg-opacity-10 text-danger">❌</div>
+              <span class="kpi-label">Tasa de rechazo</span>
+            </div>
+            <div class="kpi-value text-danger">{{ tasa_rechazo }}%</div>
+            <div class="kpi-sub">{{ pedidos_rechazados_count }} de {{ total_pedidos_periodo }} pedidos</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Conversión VTO -->
+      <div class="col-6 col-md-4">
+        <div class="card border-0 shadow-sm kpi-card kpi-warning h-100">
+          <div class="card-body p-4">
+            <div class="d-flex align-items-center gap-2 mb-3">
+              <div class="kpi-icon bg-warning bg-opacity-10 text-warning">👓</div>
+              <span class="kpi-label">Conversión VTO</span>
+            </div>
+            <div class="kpi-value text-warning">{{ tasa_conversion }}%</div>
+            <div class="kpi-sub">
+              {{ conversiones_vto }} de {{ usuarios_con_vto_count }}
+              usuario{{ usuarios_con_vto_count|pluralize }} con VTO
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /kpis -->
+
+    <!-- ── Gráfico ventas diarias ──────────────────────────────────────────── -->
+    <div class="card border-0 shadow-sm mb-4" id="ventas">
+      <div class="card-header d-flex align-items-center justify-content-between">
+        <span>{{ chart_titulo_ventas }}</span>
+        <span class="text-2xs text-muted fw-normal">barras = $, línea = pedidos</span>
+      </div>
+      <div class="card-body" style="height:260px; position:relative;">
+        <canvas id="chartVentas"></canvas>
+        <div id="chartVentasEmpty" class="empty-state d-none">
+          <span class="empty-icon">📊</span>
+          <p class="empty-title">Sin ventas en el período</p>
+          <p class="empty-sub">Seleccioná un período con actividad.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Productos + VTO ────────────────────────────────────────────────── -->
+    <div class="row g-4 mb-4">
+
+      <div class="col-md-6" id="productos">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-header">Productos más vendidos</div>
+          <div class="card-body" style="min-height:220px; position:relative;">
+            <canvas id="chartProductos"></canvas>
+            <div id="chartProdEmpty" class="empty-state d-none">
+              <span class="empty-icon">🛒</span>
+              <p class="empty-title">Sin ventas en el período</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-md-6" id="vto">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-header d-flex align-items-center gap-2">
+            Pruebas virtuales
+            {% if total_pruebas %}
+              <span class="badge bg-primary rounded-pill">{{ total_pruebas }}</span>
+            {% endif %}
+          </div>
+          <div class="card-body" style="min-height:220px; position:relative;">
+            {% if total_pruebas %}
+              <canvas id="chartVTO"></canvas>
+            {% else %}
+              <div class="empty-state">
+                <span class="empty-icon">👓</span>
+                <p class="empty-title">Sin datos de VTO</p>
+                <p class="empty-sub">No hay pruebas virtuales en el período seleccionado.</p>
+              </div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ── Stock crítico + Pedidos recientes ──────────────────────────────── -->
+    <div class="row g-4 mb-2">
+
+      <!-- Stock crítico -->
+      <div class="col-md-5" id="stock">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <span>Alertas de stock</span>
+            {% if alertas_stock_count %}
+              <span class="badge bg-danger rounded-pill">{{ alertas_stock_count }}</span>
+            {% else %}
+              <span class="badge bg-success rounded-pill">OK</span>
+            {% endif %}
+          </div>
+
+          {% if stock_critico %}
+          <div class="table-responsive">
+            <table class="table table-sm table-striped table-hover align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>Producto</th>
+                  <th class="text-center">Stock</th>
+                  <th class="text-center">Mín.</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for prod in stock_critico %}
+                <tr>
+                  <td class="small fw-medium">{{ prod.nombre }}</td>
+                  <td class="text-center">
+                    {% if prod.stock_actual == 0 %}
+                      <span class="badge bg-danger badge-estado">0</span>
+                    {% else %}
+                      <span class="badge bg-warning text-dark badge-estado">{{ prod.stock_actual }}</span>
+                    {% endif %}
+                  </td>
+                  <td class="text-center text-muted small">{{ prod.stock_minimo }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <div class="empty-state py-4">
+            <span class="empty-icon">✅</span>
+            <p class="empty-title" style="font-size:.875rem;">Stock suficiente</p>
+            <p class="empty-sub">Todos los productos están sobre el mínimo.</p>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- Pedidos recientes -->
+      <div class="col-md-7" id="recientes">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <span>Pedidos recientes</span>
+            <a href="{% url 'pedidos:operativo' %}"
+               class="btn btn-outline-primary btn-sm fw-medium">
+              Ver todos →
+            </a>
+          </div>
+
+          {% if pedidos_recientes %}
+          <div class="table-responsive">
+            <table class="table table-sm table-striped table-hover align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>N°</th>
+                  <th>Cliente</th>
+                  <th class="text-end">Total</th>
+                  <th class="text-center">Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for p in pedidos_recientes %}
+                <tr>
+                  <td class="fw-semibold">
+                    <a href="{% url 'pedidos:pedido_detalle' p.pk %}"
+                       class="text-decoration-none text-body">
+                      #{{ p.pk|stringformat:"05d" }}
+                    </a>
+                  </td>
+                  <td class="small">{{ p.usuario.get_full_name|default:p.usuario.email }}</td>
+                  <td class="text-end small">${{ p.total|precio_ar }}</td>
+                  <td class="text-center">
+                    {% if p.estado == "pendiente_validacion" %}
+                      <span class="badge bg-warning text-dark badge-estado">Pendiente</span>
+                    {% elif p.estado == "en_proceso" %}
+                      <span class="badge bg-primary badge-estado">En proceso</span>
+                    {% elif p.estado == "listo" %}
+                      <span class="badge bg-success badge-estado">Listo</span>
+                    {% elif p.estado == "rechazado" %}
+                      <span class="badge bg-danger badge-estado">Rechazado</span>
+                    {% endif %}
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <div class="empty-state py-4">
+            <span class="empty-icon">📋</span>
+            <p class="empty-title" style="font-size:.875rem;">Sin pedidos aún</p>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+
+    </div><!-- /stock+recientes -->
+
+  </div><!-- /main col -->
+</div><!-- /row -->
+{% endblock %}
+
+
+{% block scripts %}
+<script src="{% static 'vendor/chartjs/chart.umd.min.js' %}"></script>
+<script>
+const ventasData    = {{ chart_ventas_json|safe }};
+const productosData = {{ chart_productos_json|safe }};
+const vtoData       = {{ chart_vto_json|safe }};
+
+const PALETTE = ['#2563eb','#16a34a','#d97706','#dc2626','#9333ea','#0ea5e9','#f97316','#64748b'];
+
+Chart.defaults.font.family = "'Inter', system-ui, sans-serif";
+Chart.defaults.font.size   = 12;
+
+// ── Ventas por día (bar + line) ───────────────────────────────────────────────
+if (ventasData.labels.length) {
+  new Chart(document.getElementById('chartVentas'), {
+    data: {
+      labels: ventasData.labels,
+      datasets: [{
+        type: 'bar',
+        label: 'Ventas ($)',
+        data: ventasData.montos,
+        backgroundColor: 'rgba(37,99,235,.18)',
+        borderColor: 'rgba(37,99,235,.8)',
+        borderWidth: 1.5,
+        borderRadius: 5,
+        yAxisID: 'y',
+      }, {
+        type: 'line',
+        label: 'Pedidos',
+        data: ventasData.cantidades,
+        borderColor: 'rgba(22,163,74,.85)',
+        backgroundColor: 'transparent',
+        borderWidth: 2,
+        pointRadius: 3,
+        pointBackgroundColor: 'rgba(22,163,74,.85)',
+        tension: 0.35,
+        yAxisID: 'y1',
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'top', labels: { boxWidth: 10, padding: 16 } } },
+      scales: {
+        y:  {
+          position: 'left',
+          grid: { color: 'rgba(0,0,0,.04)' },
+          ticks: { callback: v => '$' + v.toLocaleString('es-AR') },
+        },
+        y1: {
+          position: 'right',
+          grid: { drawOnChartArea: false },
+          ticks: { precision: 0 },
+        },
+        x: { grid: { display: false } },
+      }
+    }
+  });
+} else {
+  document.getElementById('chartVentas').classList.add('d-none');
+  document.getElementById('chartVentasEmpty').classList.remove('d-none');
+}
+
+// ── Productos más vendidos (horizontal bar) ───────────────────────────────────
+if (productosData.labels.length) {
+  new Chart(document.getElementById('chartProductos'), {
+    type: 'bar',
+    data: {
+      labels: productosData.labels,
+      datasets: [{
+        label: 'Unidades',
+        data: productosData.qtys,
+        backgroundColor: PALETTE.slice(0, productosData.labels.length),
+        borderRadius: 5,
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { precision: 0 }, grid: { color: 'rgba(0,0,0,.04)' } },
+        y: { grid: { display: false } },
+      }
+    }
+  });
+} else {
+  document.getElementById('chartProductos').classList.add('d-none');
+  document.getElementById('chartProdEmpty').classList.remove('d-none');
+}
+
+// ── VTO: pruebas por modelo (doughnut) ───────────────────────────────────────
+{% if total_pruebas %}
+new Chart(document.getElementById('chartVTO'), {
+  type: 'doughnut',
+  data: {
+    labels: vtoData.labels,
+    datasets: [{
+      data: vtoData.pruebas,
+      backgroundColor: PALETTE.slice(0, vtoData.labels.length),
+      borderWidth: 2,
+      borderColor: '#fff',
+      hoverBorderWidth: 3,
+    }]
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    cutout: '60%',
+    plugins: {
+      legend: {
+        position: 'right',
+        labels: { boxWidth: 10, padding: 12, font: { size: 11 } }
+      },
+      tooltip: {
+        callbacks: {
+          label: ctx => ` ${ctx.label}: ${ctx.parsed} prueba${ctx.parsed !== 1 ? 's' : ''}`
+        }
+      }
+    }
+  }
+});
+{% endif %}
+</script>
+{% endblock %}

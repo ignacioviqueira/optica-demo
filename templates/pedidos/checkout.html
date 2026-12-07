@@ -1,0 +1,336 @@
+{% extends "base.html" %}
+{% block title %}Confirmar pedido — Óptica Demo{% endblock %}
+
+{% block content %}
+<div class="d-flex align-items-center gap-2 mb-4">
+  <a href="{% url 'pedidos:carrito' %}" class="btn btn-outline-secondary btn-sm">← Carrito</a>
+  <h2 class="fw-bold mb-0">Confirmar pedido</h2>
+</div>
+
+{{ precios_actualizados|json_script:"precios-actualizados" }}
+
+<div id="carrito-vacio-msg" class="text-center py-5 d-none">
+  <div class="display-6 mb-2">&#128722;</div>
+  <p class="text-muted">Tu carrito está vacío.</p>
+  <a href="{% url 'catalogo:index' %}" class="btn btn-primary">Ver catálogo</a>
+</div>
+
+<div id="checkout-contenido" class="d-none">
+  <div class="row g-4">
+
+    <!-- Resumen del pedido -->
+    <div class="col-lg-7">
+      <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white fw-semibold">Resumen del pedido</div>
+        <div class="card-body p-0">
+          <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+              <tr>
+                <th>Producto</th>
+                <th class="text-center">Cant.</th>
+                <th class="text-end">Subtotal</th>
+              </tr>
+            </thead>
+            <tbody id="resumen-tbody"></tbody>
+            <tfoot class="table-light fw-bold">
+              <tr>
+                <td colspan="2" class="text-end">Total:</td>
+                <td class="text-end" id="resumen-total"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Formulario -->
+    <div class="col-lg-5">
+      <form id="form-checkout" method="post" enctype="multipart/form-data"
+            action="{% url 'pedidos:checkout' %}">
+        {% csrf_token %}
+        <input type="hidden" name="carrito_json" id="carrito-json-input">
+
+        <!-- ── Tipo de lente ─────────────────────────────────────── -->
+        <div class="card border-0 shadow-sm mb-3">
+          <div class="card-header bg-white fw-semibold">
+            Tipo de lente
+            <span class="text-danger ms-1" aria-hidden="true">*</span>
+          </div>
+          <div class="card-body pb-2">
+
+            <div class="d-flex flex-column gap-2" id="tipo-lente-opciones">
+
+              <label class="tipo-lente-card d-flex align-items-start gap-2 border rounded-2 p-3"
+                     for="tl-con_receta">
+                <input type="radio" class="form-check-input mt-1 flex-shrink-0"
+                       id="tl-con_receta" name="tipo_lente" value="con_receta" required>
+                <div>
+                  <div class="fw-semibold" style="font-size:.875rem;">Con receta</div>
+                  <div class="text-muted" style="font-size:.76rem;">
+                    Ingresá los datos de graduación o adjuntá la imagen de la receta.
+                  </div>
+                </div>
+              </label>
+
+              <label class="tipo-lente-card d-flex align-items-start gap-2 border rounded-2 p-3"
+                     for="tl-filtro_azul">
+                <input type="radio" class="form-check-input mt-1 flex-shrink-0"
+                       id="tl-filtro_azul" name="tipo_lente" value="filtro_azul">
+                <div>
+                  <div class="fw-semibold" style="font-size:.875rem;">Filtro de luz azul</div>
+                  <div class="text-muted" style="font-size:.76rem;">
+                    Sin graduación, ideal para trabajar frente a pantallas.
+                  </div>
+                </div>
+              </label>
+
+              <label class="tipo-lente-card d-flex align-items-start gap-2 border rounded-2 p-3"
+                     for="tl-descanso">
+                <input type="radio" class="form-check-input mt-1 flex-shrink-0"
+                       id="tl-descanso" name="tipo_lente" value="descanso">
+                <div>
+                  <div class="fw-semibold" style="font-size:.875rem;">Lentes de descanso</div>
+                  <div class="text-muted" style="font-size:.76rem;">
+                    Baja graduación de descanso, sin receta.
+                  </div>
+                </div>
+              </label>
+
+              <label class="tipo-lente-card d-flex align-items-start gap-2 border rounded-2 p-3"
+                     for="tl-recambio">
+                <input type="radio" class="form-check-input mt-1 flex-shrink-0"
+                       id="tl-recambio" name="tipo_lente" value="recambio">
+                <div>
+                  <div class="fw-semibold" style="font-size:.875rem;">Recambio de armazón</div>
+                  <div class="text-muted" style="font-size:.76rem;">
+                    Usás tu graduación actual; traé tu receta al retirar el pedido.
+                  </div>
+                </div>
+              </label>
+
+              <label class="tipo-lente-card d-flex align-items-start gap-2 border rounded-2 p-3"
+                     for="tl-neutro">
+                <input type="radio" class="form-check-input mt-1 flex-shrink-0"
+                       id="tl-neutro" name="tipo_lente" value="neutro">
+                <div>
+                  <div class="fw-semibold" style="font-size:.875rem;">Lente neutro (sin aumento)</div>
+                  <div class="text-muted" style="font-size:.76rem;">
+                    Armazón con lente neutro, sin corrección.
+                  </div>
+                </div>
+              </label>
+
+            </div>
+
+            <!-- Aviso de seña — solo para "Con receta" -->
+            <div id="aviso-sena" class="d-none mt-3">
+              <div class="alert alert-info py-2 small mb-0">
+                <strong>Seña en efectivo requerida (40%).</strong>
+                Los lentes recetados requieren una seña que se abona en el local
+                para iniciar la fabricación. El saldo restante se abona al retirar.
+              </div>
+            </div>
+
+            <!-- Bloque de prescripción — solo para "Con receta" -->
+            <div id="bloque-receta" class="d-none border-top mt-3 pt-3">
+
+              <!-- OD -->
+              <p class="small fw-semibold text-uppercase mb-2"
+                 style="font-size:.7rem;letter-spacing:.06em;color:#64748b;">
+                Ojo derecho (OD)
+              </p>
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label class="form-label small mb-1" for="esfera_od">Esfera</label>
+                  <input type="number" class="form-control form-control-sm"
+                         id="esfera_od" name="esfera_od" step="0.25"
+                         placeholder="ej. -2.50">
+                  <div class="form-text">Pasos de 0,25.</div>
+                </div>
+                <div class="col-6">
+                  <label class="form-label small mb-1" for="cilindro_od">Cilindro</label>
+                  <input type="number" class="form-control form-control-sm"
+                         id="cilindro_od" name="cilindro_od" step="0.25"
+                         placeholder="ej. -0.75">
+                  <div class="form-text">Pasos de 0,25.</div>
+                </div>
+                <div class="col-4">
+                  <label class="form-label small mb-1" for="eje_od">Eje (0–180)</label>
+                  <input type="number" class="form-control form-control-sm"
+                         id="eje_od" name="eje_od" min="0" max="180" step="1"
+                         placeholder="ej. 170">
+                </div>
+              </div>
+
+              <!-- OI -->
+              <p class="small fw-semibold text-uppercase mb-2"
+                 style="font-size:.7rem;letter-spacing:.06em;color:#64748b;">
+                Ojo izquierdo (OI)
+              </p>
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label class="form-label small mb-1" for="esfera_oi">Esfera</label>
+                  <input type="number" class="form-control form-control-sm"
+                         id="esfera_oi" name="esfera_oi" step="0.25"
+                         placeholder="ej. -2.25">
+                  <div class="form-text">Pasos de 0,25.</div>
+                </div>
+                <div class="col-6">
+                  <label class="form-label small mb-1" for="cilindro_oi">Cilindro</label>
+                  <input type="number" class="form-control form-control-sm"
+                         id="cilindro_oi" name="cilindro_oi" step="0.25"
+                         placeholder="ej. -0.50">
+                  <div class="form-text">Pasos de 0,25.</div>
+                </div>
+                <div class="col-4">
+                  <label class="form-label small mb-1" for="eje_oi">Eje (0–180)</label>
+                  <input type="number" class="form-control form-control-sm"
+                         id="eje_oi" name="eje_oi" min="0" max="180" step="1"
+                         placeholder="ej. 175">
+                </div>
+              </div>
+
+              <!-- Compartidos -->
+              <div class="row g-2 mb-3">
+                <div class="col-6">
+                  <label class="form-label small mb-1" for="dnp">DNP total (mm)</label>
+                  <input type="number" class="form-control form-control-sm"
+                         id="dnp" name="dnp" step="0.5"
+                         placeholder="ej. 64">
+                </div>
+                <div class="col-6">
+                  <label class="form-label small mb-1" for="fecha_emision">Fecha de emisión</label>
+                  <input type="date" class="form-control form-control-sm"
+                         id="fecha_emision" name="fecha_emision">
+                </div>
+              </div>
+
+              <label class="form-label small fw-semibold mb-1">
+                Imagen de receta <span class="fw-normal text-muted">(opcional si cargás los datos)</span>
+              </label>
+              <input class="form-control form-control-sm" type="file"
+                     name="receta_imagen" accept=".jpg,.jpeg,.png,.pdf" id="input-receta">
+              <div class="form-text">JPG, PNG o PDF (máx. 5 MB).</div>
+
+              <!-- Consentimiento: obligatorio para tipo_lente == con_receta -->
+              <div class="form-check mt-3 border-top pt-3">
+                <input class="form-check-input" type="checkbox"
+                       name="consentimiento_receta" id="consentimiento_receta">
+                <label class="form-check-label small" for="consentimiento_receta">
+                  Autorizo el uso de mi receta exclusivamente para la fabricación de mis
+                  lentes. Se conservará durante {{ retencion_meses }} meses desde la entrega y
+                  luego se eliminará.
+                </label>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <div class="d-grid mt-1">
+          <button type="submit" class="btn btn-success btn-lg" id="btn-confirmar">
+            Confirmar pedido
+          </button>
+        </div>
+      </form>
+    </div>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+
+  // ── Mostrar/ocultar bloque de prescripción según tipo_lente ──────
+  const bloqueReceta = document.getElementById("bloque-receta");
+  const radios = document.querySelectorAll('input[name="tipo_lente"]');
+
+  const avisoSena = document.getElementById("aviso-sena");
+
+  function actualizarBloque() {
+    const sel = document.querySelector('input[name="tipo_lente"]:checked');
+    const esConReceta = sel && sel.value === "con_receta";
+    bloqueReceta.classList.toggle("d-none", !esConReceta);
+    avisoSena.classList.toggle("d-none", !esConReceta);
+    // Obligatorio solo mientras se ve: un "required" oculto bloquea el envío en silencio.
+    document.getElementById("consentimiento_receta").required = Boolean(esConReceta);
+  }
+
+  radios.forEach(r => r.addEventListener("change", actualizarBloque));
+  actualizarBloque();
+
+  // ── Validación de campos de prescripción ─────────────────────────
+  const MSG_PASO = "La graduación va en pasos de 0,25 (ej: −2,50 / −2,75).";
+  const MSG_EJE  = "El eje debe ser un número entero entre 0 y 180.";
+
+  ["esfera_od", "cilindro_od", "esfera_oi", "cilindro_oi"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("invalid", () => {
+      if (el.validity.stepMismatch) el.setCustomValidity(MSG_PASO);
+    });
+    el.addEventListener("input", () => el.setCustomValidity(""));
+  });
+
+  ["eje_od", "eje_oi"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("invalid", () => {
+      if (el.validity.rangeOverflow || el.validity.rangeUnderflow || el.validity.stepMismatch) {
+        el.setCustomValidity(MSG_EJE);
+      }
+    });
+    el.addEventListener("input", () => el.setCustomValidity(""));
+  });
+
+  // ── Cargar resumen del carrito ────────────────────────────────────
+  const carrito = JSON.parse(localStorage.getItem("carrito") || "[]");
+
+  // Si el servidor avisó cambios de precio, el carrito pasa a mostrar los actuales.
+  const nuevos = JSON.parse(document.getElementById("precios-actualizados").textContent);
+  if (Object.keys(nuevos).length) {
+    carrito.forEach(item => {
+      if (nuevos[item.id] !== undefined) item.precio = Number(nuevos[item.id]);
+    });
+    localStorage.setItem("carrito", JSON.stringify(carrito));
+  }
+
+  if (!carrito.length) {
+    document.getElementById("carrito-vacio-msg").classList.remove("d-none");
+    return;
+  }
+
+  document.getElementById("checkout-contenido").classList.remove("d-none");
+
+  const tbody = document.getElementById("resumen-tbody");
+  let total = 0;
+  carrito.forEach(item => {
+    const sub = item.precio * item.cantidad;
+    total += sub;
+    tbody.insertAdjacentHTML("beforeend",
+      `<tr>
+        <td>${item.nombre}</td>
+        <td class="text-center">${item.cantidad}</td>
+        <td class="text-end">${fmt(sub)}</td>
+      </tr>`);
+  });
+  document.getElementById("resumen-total").textContent = fmt(total);
+
+  document.getElementById("form-checkout").addEventListener("submit", e => {
+    const currentCart = JSON.parse(localStorage.getItem("carrito") || "[]");
+    if (!currentCart.length) {
+      e.preventDefault();
+      alert("El carrito está vacío.");
+      return;
+    }
+    document.getElementById("carrito-json-input").value = JSON.stringify(currentCart);
+  });
+});
+
+function fmt(v) {
+  return `$${Number(v).toLocaleString("es-AR", {maximumFractionDigits: 0})}`;
+}
+</script>
+{% endblock %}

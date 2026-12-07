@@ -1,0 +1,12 @@
+{% comment %}Include: badge semántico de estado de pedido. Var: estado{% endcomment %}
+{% if estado == "pendiente_validacion" %}
+  <span class="badge badge-estado bg-warning text-dark">Pendiente</span>
+{% elif estado == "en_proceso" %}
+  <span class="badge badge-estado badge-ep">En proceso</span>
+{% elif estado == "listo_retirar" %}
+  <span class="badge badge-estado badge-lr">Listo para retirar</span>
+{% elif estado == "entregado" %}
+  <span class="badge badge-estado badge-ent">Entregado</span>
+{% elif estado == "rechazado" %}
+  <span class="badge badge-estado bg-danger">Rechazado</span>
+{% endif %}

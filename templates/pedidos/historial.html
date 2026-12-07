@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% load inventario_extras %}
+{% block title %}
+  {% if user.rol == "gerencia" %}Historial de pedidos{% else %}Mis pedidos{% endif %}
+   — Óptica Demo
+{% endblock %}
+
+{% block content %}
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <h2 class="fw-bold mb-0">
+    {% if user.rol == "gerencia" %}Historial de pedidos{% else %}Mis pedidos{% endif %}
+  </h2>
+</div>
+
+{% if user.rol == "gerencia" %}
+<form method="get" class="mb-4">
+  <div class="input-group" style="max-width:400px;">
+    <input type="search" name="q" value="{{ q }}" class="form-control form-control-sm"
+           placeholder="Buscar por email del cliente…">
+    <button class="btn btn-outline-secondary btn-sm" type="submit">Buscar</button>
+    {% if q %}
+    <a href="{% url 'pedidos:historial' %}" class="btn btn-outline-danger btn-sm">✕</a>
+    {% endif %}
+  </div>
+  {% if q %}
+  <p class="text-muted small mt-2 mb-0">Resultados para: <strong>{{ q }}</strong></p>
+  {% endif %}
+</form>
+{% endif %}
+
+{% if pedidos %}
+<div class="card border-0 shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>N° Pedido</th>
+          {% if user.rol == "gerencia" %}<th>Cliente</th>{% endif %}
+          <th>Fecha</th>
+          <th class="text-end">Total</th>
+          <th class="text-center">Ítems</th>
+          <th class="text-center">Tipo de lente</th>
+          <th class="text-center">Estado</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for pedido in pedidos %}
+        <tr>
+          <td class="fw-semibold num text-primary">#{{ pedido.pk|stringformat:"05d" }}</td>
+
+          {% if user.rol == "gerencia" %}
+          <td>
+            <div class="fw-medium lh-tight" style="font-size:.875rem;">
+              {{ pedido.usuario.get_full_name|default:"—" }}
+            </div>
+            <div class="text-muted text-xs">{{ pedido.usuario.email }}</div>
+          </td>
+          {% endif %}
+
+          <td class="small text-nowrap">{{ pedido.fecha|date:"d/m/Y H:i" }}</td>
+
+          <td class="text-end num">${{ pedido.total|precio_ar }}</td>
+
+          <td class="text-center">
+            <span class="badge bg-light text-dark border" style="font-size:.7rem;font-weight:600;">
+              {{ pedido.num_detalles }}
+            </span>
+          </td>
+
+          <td class="text-center">
+            {% if pedido.tipo_lente %}
+              <span class="badge rounded-pill fw-semibold"
+                    style="background:#eff6ff;color:#1d4ed8;font-size:.68rem;white-space:normal;max-width:90px;">
+                {{ pedido.get_tipo_lente_display }}
+              </span>
+            {% else %}
+              <span class="text-muted text-xs">—</span>
+            {% endif %}
+          </td>
+
+          <td class="text-center">
+            {% include "pedidos/_badge_estado.html" with estado=pedido.estado %}
+          </td>
+
+          <td class="text-end">
+            {% if user.rol == "gerencia" %}
+            <a href="{% url 'pedidos:pedido_detalle' pedido.pk %}"
+               class="btn btn-outline-primary btn-sm fw-medium">Ver →</a>
+            {% else %}
+            <a href="{% url 'pedidos:comprobante' pedido.pk %}"
+               class="btn btn-outline-secondary btn-sm fw-medium">Ver →</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% else %}
+<div class="card border-0 shadow-sm">
+  <div class="card-body">
+    <div class="empty-state">
+      <span class="empty-icon">📦</span>
+      {% if q %}
+        <p class="empty-title">Sin resultados</p>
+        <p class="empty-sub">No se encontraron pedidos para <strong>{{ q }}</strong>.</p>
+      {% elif user.rol == "cliente" %}
+        <p class="empty-title">Todavía no tenés pedidos</p>
+        <p class="empty-sub">Cuando hagas tu primer pedido, lo vas a ver acá.</p>
+        <a href="{% url 'catalogo:index' %}" class="btn btn-primary btn-sm mt-3 fw-semibold">
+          Ver catálogo
+        </a>
+      {% else %}
+        <p class="empty-title">Sin pedidos</p>
+        <p class="empty-sub">Cuando se registre el primer pedido, aparecerá aquí.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

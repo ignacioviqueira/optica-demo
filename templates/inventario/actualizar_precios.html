@@ -1,0 +1,386 @@
+{% extends "base.html" %}
+{% load inventario_extras %}
+
+{% block title %}Actualizar precios — Óptica Demo{% endblock %}
+
+{% block content %}
+<div class="d-flex align-items-center gap-3 mb-4 flex-wrap">
+  <a href="{% url 'inventario:lista' %}"
+     class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1">
+    <svg width="13" height="13" viewBox="0 0 20 20" fill="currentColor"
+         aria-hidden="true" style="margin-top:-1px;">
+      <path fill-rule="evenodd"
+            d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0
+               01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z"
+            clip-rule="evenodd"/>
+    </svg>
+    Inventario
+  </a>
+  <h2 class="fw-bold mb-0">Actualización masiva de precios</h2>
+</div>
+
+{% if errores %}
+  <div class="alert alert-danger border-0 mb-4" role="alert">
+    <p class="fw-semibold mb-1">Corregí lo siguiente antes de continuar:</p>
+    <ul class="mb-0 ps-3">
+      {% for error in errores %}<li class="small">{{ error }}</li>{% endfor %}
+    </ul>
+  </div>
+{% endif %}
+
+{% if vista_previa %}
+<!-- ══ Paso 2: vista previa + confirmación ═══════════════════════════ -->
+<div class="card border-0 shadow-sm mb-3">
+  <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <span class="kpi-label mb-0">Vista previa — {{ alcance_desc }}</span>
+    <span class="badge bg-primary">
+      {% if tipo_ajuste == "aumento" %}+{% else %}−{% endif %}{{ porcentaje_raw }}%
+    </span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Armazón</th>
+          <th class="text-end">Precio actual</th>
+          <th class="text-end">Precio nuevo</th>
+          <th class="text-end">Diferencia</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for fila in filas %}
+        <tr>
+          <td>
+            <div class="d-flex align-items-center gap-2">
+              {% include "inventario/_miniatura.html" with producto=fila.producto %}
+              <div>
+                <div class="fw-semibold lh-tight">{{ fila.producto.nombre }}</div>
+                <div class="text-muted text-xs">{{ fila.producto.marca }}</div>
+              </div>
+            </div>
+          </td>
+          <td class="text-end num">${{ fila.precio_actual|precio_ar }}</td>
+          <td class="text-end num fw-semibold">${{ fila.precio_nuevo|precio_ar }}</td>
+          <td class="text-end num {% if fila.diferencia > 0 %}text-success{% else %}text-danger{% endif %}">
+            {% if fila.diferencia > 0 %}+{% endif %}${{ fila.diferencia|precio_ar }}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<p class="text-muted small">
+  <strong>{{ total_afectados }}</strong> {% if total_afectados == 1 %}armazón afectado{% else %}armazones afectados{% endif %}.
+  Todavía no se guardó ningún cambio: confirmá para aplicar la actualización, o volvé
+  para modificar la selección (se conserva tal cual la dejaste).
+  Los precios se redondean a la centena más cercana.
+</p>
+
+<div class="d-flex justify-content-end gap-2 flex-wrap">
+  <a class="btn btn-outline-secondary px-4"
+     href="{% url 'inventario:actualizar_precios' %}?sel={{ sel_qs }}&q={{ q|urlencode }}&marca={{ marca_sel|urlencode }}&forma={{ forma_sel|urlencode }}&material={{ material_sel|urlencode }}&estado={{ estado_sel|urlencode }}&tipo_ajuste={{ tipo_ajuste|urlencode }}&porcentaje={{ porcentaje_raw|urlencode }}">
+    Volver y modificar la selección
+  </a>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="sel" value="{{ sel_qs }}">
+    <input type="hidden" name="q" value="{{ q }}">
+    <input type="hidden" name="marca" value="{{ marca_sel }}">
+    <input type="hidden" name="forma" value="{{ forma_sel }}">
+    <input type="hidden" name="material" value="{{ material_sel }}">
+    <input type="hidden" name="estado" value="{{ estado_sel }}">
+    <input type="hidden" name="tipo_ajuste" value="{{ tipo_ajuste }}">
+    <input type="hidden" name="porcentaje" value="{{ porcentaje_raw }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" name="paso" value="confirmar" class="btn btn-primary px-4 fw-semibold">
+      Confirmar
+    </button>
+  </form>
+</div>
+
+{% else %}
+<!-- ══ Paso 1: filtros + selección + ajuste ══════════════════════════ -->
+
+<!-- Filtros (GET): cambian el listado sin perder la selección -->
+<div class="card border-0 shadow-sm mb-3">
+  <div class="card-body py-3">
+    <form method="get" id="form-filtros" class="row g-3 align-items-end">
+      <input type="hidden" name="sel" value="{{ sel_qs }}">
+      <input type="hidden" name="tipo_ajuste" value="{{ tipo_ajuste }}">
+      <input type="hidden" name="porcentaje" value="{{ porcentaje_raw }}">
+
+      <div class="col-md-3">
+        <label for="f-q" class="kpi-label mb-1">Buscar</label>
+        <input type="search" id="f-q" name="q" value="{{ q }}"
+               class="form-control form-control-sm" placeholder="Nombre o marca…" autocomplete="off">
+      </div>
+      <div class="col-md-2">
+        <label for="f-marca" class="kpi-label mb-1">Marca</label>
+        <select id="f-marca" name="marca" class="form-select form-select-sm">
+          <option value="">Todas</option>
+          {% for m in marcas %}<option value="{{ m }}" {% if m == marca_sel %}selected{% endif %}>{{ m }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label for="f-forma" class="kpi-label mb-1">Forma</label>
+        <select id="f-forma" name="forma" class="form-select form-select-sm">
+          <option value="">Todas</option>
+          {% for f in formas %}<option value="{{ f }}" {% if f == forma_sel %}selected{% endif %}>{{ f }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label for="f-material" class="kpi-label mb-1">Material</label>
+        <select id="f-material" name="material" class="form-select form-select-sm">
+          <option value="">Todos</option>
+          {% for m in materiales %}<option value="{{ m }}" {% if m == material_sel %}selected{% endif %}>{{ m }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label for="f-estado" class="kpi-label mb-1">Stock / estado</label>
+        <select id="f-estado" name="estado" class="form-select form-select-sm">
+          <option value="">Todos</option>
+          <option value="critico" {% if estado_sel == "critico" %}selected{% endif %}>Stock crítico</option>
+          <option value="agotado" {% if estado_sel == "agotado" %}selected{% endif %}>Agotado</option>
+          <option value="activos" {% if estado_sel == "activos" %}selected{% endif %}>Activos</option>
+          <option value="baja" {% if estado_sel == "baja" %}selected{% endif %}>Dados de baja</option>
+        </select>
+      </div>
+      <div class="col-md-1 d-flex flex-column gap-1">
+        <button type="submit" class="btn btn-primary btn-sm">Buscar</button>
+      </div>
+    </form>
+    <div class="mt-2 d-flex align-items-center gap-3">
+      <span class="text-muted text-xs">
+        Los filtros no borran lo que ya tildaste: la selección se mantiene entre búsquedas.
+      </span>
+      <button type="button" id="btn-limpiar-filtros" class="btn btn-link btn-sm p-0 text-xs">
+        Limpiar filtros
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Listado con casillas + panel de ajuste (POST) -->
+<form method="post" id="form-seleccion">
+  {% csrf_token %}
+  <input type="hidden" name="sel" id="in-sel" value="{{ sel_qs }}">
+  <input type="hidden" name="q" value="{{ q }}">
+  <input type="hidden" name="marca" value="{{ marca_sel }}">
+  <input type="hidden" name="forma" value="{{ forma_sel }}">
+  <input type="hidden" name="material" value="{{ material_sel }}">
+  <input type="hidden" name="estado" value="{{ estado_sel }}">
+  <input type="hidden" name="tipo_ajuste" id="in-tipo" value="{{ tipo_ajuste|default:'aumento' }}">
+
+  <div class="card border-0 shadow-sm mb-3">
+    <div class="table-responsive" style="max-height:55vh;">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light" style="position:sticky;top:0;z-index:2;">
+          <tr>
+            <th style="width:2.5rem;">
+              <input type="checkbox" class="form-check-input" id="chk-todos"
+                     title="Seleccionar todos los visibles" aria-label="Seleccionar todos los visibles">
+            </th>
+            <th>Armazón</th>
+            <th>Marca</th>
+            <th>Forma</th>
+            <th class="text-end">Precio actual</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in productos %}
+          <tr>
+            <td>
+              <input type="checkbox" class="form-check-input chk-producto"
+                     value="{{ p.pk }}" aria-label="Seleccionar {{ p.nombre }}"
+                     {% if p.pk in seleccionados %}checked{% endif %}>
+            </td>
+            <td>
+              <div class="d-flex align-items-center gap-2">
+                {% include "inventario/_miniatura.html" with producto=p %}
+                <span class="fw-semibold lh-tight">{{ p.nombre }}</span>
+              </div>
+            </td>
+            <td class="small">{{ p.marca }}</td>
+            <td class="small">{{ p.forma|default:"—" }}</td>
+            <td class="text-end num">${{ p.precio|precio_ar }}</td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="5">
+              <div class="empty-state">
+                <span class="empty-icon">🔍</span>
+                <p class="empty-title">Sin resultados</p>
+                <p class="empty-sub">Probá cambiar los filtros o el texto de búsqueda.</p>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Panel fijo: contador + ajuste -->
+  <div class="card border-0 shadow sticky-bottom mb-4" style="bottom:.75rem;">
+    <div class="card-body py-3">
+      <div class="row g-3 align-items-center">
+
+        <div class="col-lg-3">
+          <div class="fw-bold" id="contador-sel" aria-live="polite">
+            {{ total_seleccionados }} {% if total_seleccionados == 1 %}armazón seleccionado{% else %}armazones seleccionados{% endif %}
+          </div>
+          <a href="#" id="btn-limpiar-sel" class="text-xs">Limpiar selección</a>
+        </div>
+
+        <div class="col-auto">
+          <div class="btn-group" role="group" aria-label="Tipo de ajuste">
+            <button type="button" class="btn" id="btn-aumento" data-tipo="aumento">Aumento</button>
+            <button type="button" class="btn" id="btn-descuento" data-tipo="descuento">Descuento</button>
+          </div>
+        </div>
+
+        <div class="col-auto">
+          <div class="input-group" style="width:150px;">
+            <input type="number" name="porcentaje" id="in-porcentaje" class="form-control"
+                   min="0.01" max="100" step="0.01" placeholder="10"
+                   value="{{ porcentaje_raw }}" aria-label="Porcentaje">
+            <span class="input-group-text">%</span>
+          </div>
+        </div>
+
+        <div class="col-auto">
+          <span class="text-muted small">Los precios se redondean a la centena más cercana</span>
+        </div>
+
+        <div class="col text-end">
+          <button type="submit" name="paso" value="previsualizar" id="btn-preview"
+                  class="btn btn-primary px-4 fw-semibold" disabled>
+            Vista previa
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</form>
+
+{% if historial %}
+<div class="card border-0 shadow-sm mt-4">
+  <div class="card-header"><span class="kpi-label">Últimas actualizaciones</span></div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead class="table-light">
+        <tr><th>Fecha</th><th>Quién</th><th>Alcance</th><th>Ajuste</th><th class="text-end">Productos</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for h in historial %}
+        <tr>
+          <td class="small text-nowrap">{{ h.fecha|date:"d/m/Y H:i" }}</td>
+          <td class="small">{{ h.usuario.get_full_name|default:h.usuario.email|default:"—" }}</td>
+          <td class="small">{{ h.alcance_descripcion }}</td>
+          <td class="small">
+            {% if h.tipo_ajuste == "aumento" %}<span class="text-success">+{{ h.porcentaje }}%</span>
+            {% else %}<span class="text-danger">−{{ h.porcentaje }}%</span>{% endif %}
+          </td>
+          <td class="text-end small">{{ h.cantidad_productos }}</td>
+          <td class="text-end">
+            <a href="{% url 'inventario:historial_detalle' h.pk %}" class="small">Ver detalle</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if not vista_previa %}
+<script>
+(function () {
+  // La selección vive acá (memoria del navegador) y viaja al servidor en el
+  // campo "sel" — en cada búsqueda (GET) y al pedir la vista previa (POST).
+  // No se usa localStorage: si cerrás la pestaña, la selección se pierde.
+  var seleccion = new Set(
+    ("{{ sel_qs }}").split(",").filter(Boolean).map(Number)
+  );
+
+  var checks   = Array.prototype.slice.call(document.querySelectorAll('.chk-producto'));
+  var chkTodos = document.getElementById('chk-todos');
+  var contador = document.getElementById('contador-sel');
+  var btnPrev  = document.getElementById('btn-preview');
+  var inPct    = document.getElementById('in-porcentaje');
+  var inTipo   = document.getElementById('in-tipo');
+  var btnAum   = document.getElementById('btn-aumento');
+  var btnDesc  = document.getElementById('btn-descuento');
+
+  function sincronizar() {
+    var csv = Array.from(seleccion).sort(function (a, b) { return a - b; }).join(',');
+    document.querySelectorAll('input[name="sel"]').forEach(function (i) { i.value = csv; });
+    var n = seleccion.size;
+    contador.textContent = n + (n === 1 ? ' armazón seleccionado' : ' armazones seleccionados');
+    chkTodos.checked = checks.length > 0 && checks.every(function (c) { return c.checked; });
+    var pct = parseFloat(inPct.value);
+    btnPrev.disabled = !(n > 0 && pct >= 0.01 && pct <= 100);
+  }
+
+  function pintarTipo() {
+    var esAum = inTipo.value !== 'descuento';
+    btnAum.className  = 'btn ' + (esAum ? 'btn-success fw-bold' : 'btn-outline-secondary');
+    btnDesc.className = 'btn ' + (!esAum ? 'btn-danger fw-bold' : 'btn-outline-secondary');
+    btnAum.textContent  = (esAum ? '✓ ' : '') + 'Aumento';
+    btnDesc.textContent = (!esAum ? '✓ ' : '') + 'Descuento';
+    btnAum.setAttribute('aria-pressed', esAum);
+    btnDesc.setAttribute('aria-pressed', !esAum);
+    document.querySelectorAll('#form-filtros input[name="tipo_ajuste"]').forEach(function (i) { i.value = inTipo.value; });
+  }
+
+  checks.forEach(function (c) {
+    c.addEventListener('change', function () {
+      if (c.checked) seleccion.add(Number(c.value)); else seleccion.delete(Number(c.value));
+      sincronizar();
+    });
+  });
+
+  chkTodos.addEventListener('change', function () {
+    checks.forEach(function (c) {
+      c.checked = chkTodos.checked;
+      if (chkTodos.checked) seleccion.add(Number(c.value)); else seleccion.delete(Number(c.value));
+    });
+    sincronizar();
+  });
+
+  document.getElementById('btn-limpiar-sel').addEventListener('click', function (e) {
+    e.preventDefault();
+    seleccion.clear();
+    checks.forEach(function (c) { c.checked = false; });
+    sincronizar();
+  });
+
+  btnAum.addEventListener('click',  function () { inTipo.value = 'aumento';   pintarTipo(); });
+  btnDesc.addEventListener('click', function () { inTipo.value = 'descuento'; pintarTipo(); });
+  inPct.addEventListener('input', sincronizar);
+
+  // Al buscar, llevar el porcentaje y la selección actual en la URL.
+  var formFiltros = document.getElementById('form-filtros');
+  formFiltros.addEventListener('submit', function () {
+    sincronizar();
+    formFiltros.querySelector('input[name="porcentaje"]').value = inPct.value;
+  });
+
+  document.getElementById('btn-limpiar-filtros').addEventListener('click', function () {
+    ['f-q', 'f-marca', 'f-forma', 'f-material', 'f-estado'].forEach(function (id) {
+      document.getElementById(id).value = '';
+    });
+    formFiltros.requestSubmit();
+  });
+
+  pintarTipo();
+  sincronizar();
+})();
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}404 — Página no encontrada · Óptica Demo{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-5 col-md-7 text-center py-5">
+
+    <!-- Ícono: anteojos con rotura -->
+    <div class="mb-4" aria-hidden="true">
+      <svg width="110" height="58" viewBox="0 0 160 80" fill="none"
+           xmlns="http://www.w3.org/2000/svg">
+        <!-- Lente izquierda -->
+        <rect x="4" y="8" width="64" height="64" rx="32"
+              stroke="#2563eb" stroke-width="5" opacity=".25"/>
+        <!-- Lente derecha -->
+        <rect x="92" y="8" width="64" height="64" rx="32"
+              stroke="#2563eb" stroke-width="5"/>
+        <!-- Puente -->
+        <path d="M68 40h24" stroke="#2563eb" stroke-width="4"
+              stroke-linecap="round"/>
+        <!-- Patilla izquierda -->
+        <path d="M4 34 C2 30 0 26 0 22" stroke="#2563eb" stroke-width="3.5"
+              stroke-linecap="round" opacity=".4"/>
+        <!-- Patilla derecha -->
+        <path d="M156 34 C158 30 160 26 160 22" stroke="#2563eb" stroke-width="3.5"
+              stroke-linecap="round"/>
+        <!-- X en lente izquierda (roto/no encontrado) -->
+        <path d="M28 26 L52 54 M52 26 L28 54" stroke="#94a3b8" stroke-width="4"
+              stroke-linecap="round" opacity=".5"/>
+        <!-- ? en lente derecha -->
+        <path d="M120 26 C120 26 134 26 134 34 C134 40 124 40 124 48"
+              stroke="#2563eb" stroke-width="4"
+              stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        <circle cx="124" cy="56" r="2.5" fill="#2563eb"/>
+      </svg>
+    </div>
+
+    <!-- Código -->
+    <div class="fw-bold mb-1"
+         style="font-size:5rem;line-height:1;color:#2563eb;font-variant-numeric:tabular-nums;
+                letter-spacing:-.04em;">
+      404
+    </div>
+
+    <h1 class="h3 fw-bold mb-2" style="color:#0f172a;">Página no encontrada</h1>
+    <p class="text-muted mb-4" style="max-width:340px;margin:0 auto;">
+      La dirección que buscás no existe o fue movida.<br>
+      Revisá la URL o usá uno de los botones de abajo.
+    </p>
+
+    <!-- Acciones -->
+    <div class="d-flex gap-3 justify-content-center flex-wrap">
+      <a href="{% url 'catalogo:index' %}" class="btn btn-primary px-4 py-2">
+        Ir al catálogo
+      </a>
+      <button type="button" onclick="history.back()"
+              class="btn btn-outline-secondary px-4 py-2">
+        ← Volver
+      </button>
+    </div>
+
+  </div>
+</div>
+{% endblock %}
