@@ -1,0 +1,315 @@
+"""
+Historias de usuario del TFG sobre pedidos: demorados (HU-10), orden de trabajo y
+aviso de "listo para retirar" (HU-11), volver a comprar (HU-15) y línea de tiempo.
+"""
+
+import datetime
+import html
+import json
+import re
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.messages import get_messages
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from apps.integracion.webhooks import notificar_pedido_listo
+from apps.inventario.models import Categoria, Producto
+
+from .models import DetallePedido, Pedido, Receta
+
+User = get_user_model()
+
+
+def usuario(email, rol):
+    return User.objects.create_user(
+        email=email, username=email.split("@")[0], password="Test@123", rol=rol
+    )
+
+
+class Base(TestCase):
+    def setUp(self):
+        self.cat = Categoria.objects.create(nombre="Armazones")
+        self.cliente = usuario("cli@h.com", "cliente")
+        self.ventas = usuario("ven@h.com", "ventas")
+        self.gerencia = usuario("ger@h.com", "gerencia")
+        self.prod = self.producto("Aro", medidas="52-18-140")
+
+    def producto(self, nombre, **extra):
+        datos = {"marca": "Marca", "precio": Decimal("10000"), "stock_actual": 10}
+        datos.update(extra)
+        return Producto.objects.create(nombre=nombre, categoria=self.cat, **datos)
+
+    def pedido(self, *lineas, horas=0, **extra):
+        lineas = lineas or ((self.prod, 1),)
+        extra.setdefault("usuario", self.cliente)
+        pedido = Pedido.objects.create(
+            total=sum(p.precio * c for p, c in lineas),
+            fecha=timezone.now() - datetime.timedelta(hours=horas),
+            **extra,
+        )
+        for producto, cantidad in lineas:
+            DetallePedido.objects.create(
+                pedido=pedido, producto=producto, cantidad=cantidad, precio_unitario=producto.precio
+            )
+        return pedido
+
+    def receta(self, **extra):
+        datos = {
+            "esfera_od": Decimal("-2"), "cilindro_od": Decimal("0"), "eje_od": 0,
+            "esfera_oi": Decimal("-2"), "cilindro_oi": Decimal("-0.5"), "eje_oi": 90,
+            "dnp": Decimal("64"), "fecha_emision": datetime.date(2026, 1, 15),
+        }
+        datos.update(extra)
+        return Receta.objects.create(usuario=self.cliente, **datos)
+
+    def mensajes(self, respuesta):
+        return [str(m) for m in get_messages(respuesta.wsgi_request)]
+
+
+# ── HU-10: pedidos demorados ────────────────────────────────────────────────
+
+
+class PedidosDemoradosTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.viejo = self.pedido(horas=13)
+        self.nuevo = self.pedido(horas=11)
+        self.validado = self.pedido(horas=40, estado=Pedido.Estado.EN_PROCESO)
+        self.url = reverse("pedidos:operativo")
+
+    def test_solo_los_pendientes_de_mas_de_12_horas_estan_demorados(self):
+        self.assertEqual(
+            [p.demorado for p in (self.viejo, self.nuevo, self.validado)], [True, False, False]
+        )
+
+    def test_ventas_y_gerencia_ven_aviso_etiqueta_y_fila_resaltada(self):
+        for quien in (self.ventas, self.gerencia):
+            self.client.force_login(quien)
+            r = self.client.get(self.url)
+            self.assertEqual(r.context["cantidad_demorados"], 1)
+            texto = " ".join(r.content.decode().split())
+            self.assertIn("Hay 1 pedido pendiente hace más de 12 horas", texto)
+            self.assertContains(r, 'class="table-warning"', count=1)
+            self.assertContains(r, ">Demorado</span>", count=1)
+            self.assertContains(r, "?demorados=1")
+
+    def test_el_enlace_filtra_solo_los_demorados(self):
+        self.client.force_login(self.ventas)
+        r = self.client.get(self.url, {"demorados": "1"})
+        self.assertEqual(list(r.context["pedidos"]), [self.viejo])
+
+    def test_el_aviso_cuenta_todos_aunque_haya_otro_filtro(self):
+        self.client.force_login(self.ventas)
+        r = self.client.get(self.url, {"estado": "en_proceso"})
+        self.assertEqual(r.context["cantidad_demorados"], 1)
+
+    def test_sin_demorados_no_hay_aviso(self):
+        self.viejo.delete()
+        self.client.force_login(self.ventas)
+        r = self.client.get(self.url)
+        self.assertNotContains(r, "Prioridad alta")
+
+    @override_settings(PEDIDO_DEMORADO_HORAS=10)
+    def test_el_umbral_es_configurable(self):
+        self.client.force_login(self.ventas)
+        r = self.client.get(self.url)
+        self.assertEqual(r.context["cantidad_demorados"], 2)
+        self.assertContains(r, "hace más de 10 horas")
+
+
+# ── HU-11: orden de trabajo ─────────────────────────────────────────────────
+
+
+class OrdenDeTrabajoTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.gerencia)
+
+    def _pdf(self, pedido):
+        # Sin compresión para poder leer el texto dentro del PDF.
+        with patch("reportlab.rl_config.pageCompression", 0):
+            return self.client.get(reverse("pedidos:orden_trabajo_pdf", args=[pedido.pk]))
+
+    def test_incluye_las_medidas_de_cada_armazon(self):
+        otro = self.producto("Otro", medidas="55-17-145")
+        r = self._pdf(self.pedido((self.prod, 1), (otro, 1), tipo_lente="neutro"))
+        self.assertEqual(r["Content-Type"], "application/pdf")
+        for texto in (b"Medidas", b"52-18-140", b"55-17-145"):
+            self.assertIn(texto, r.content)
+
+    def test_con_receta_completa_se_genera_aunque_haya_valores_en_cero(self):
+        r = self._pdf(self.pedido(tipo_lente="con_receta", receta=self.receta()))
+        self.assertEqual(r.status_code, 200)
+
+    def test_sin_datos_de_receta_no_se_genera_y_dice_que_falta(self):
+        pedido = self.pedido(tipo_lente="con_receta")
+        r = self._pdf(pedido)
+        self.assertRedirects(r, reverse("pedidos:pedido_detalle", args=[pedido.pk]))
+        mensaje = self.mensajes(r)[0]
+        for dato in ("esfera OD", "cilindro OD", "eje OD", "esfera OI", "eje OI", "DNP"):
+            self.assertIn(dato, mensaje)
+
+    def test_receta_sin_ojo_izquierdo_lista_solo_lo_que_falta(self):
+        receta = self.receta(esfera_oi=None, cilindro_oi=None, eje_oi=None)
+        r = self._pdf(self.pedido(tipo_lente="con_receta", receta=receta))
+        self.assertEqual(r.status_code, 302)
+        self.assertIn("(esfera OI, cilindro OI, eje OI).", self.mensajes(r)[0])
+
+
+# ── HU-11: aviso de "listo para retirar" ────────────────────────────────────
+
+
+@patch("apps.pedidos.views.notificar_pedido_listo")
+class DisparoPedidoListoTest(Base):
+    def _marcar(self, pedido, quien=None):
+        self.client.force_login(quien or self.gerencia)
+        return self.client.post(reverse("pedido-listo", args=[pedido.pk]))
+
+    def test_al_pasar_a_listo_se_avisa_una_sola_vez(self, aviso):
+        pedido = self.pedido(estado=Pedido.Estado.EN_PROCESO)
+        self.assertEqual(self._marcar(pedido).status_code, 200)
+        self.assertEqual(self._marcar(pedido).status_code, 400)
+        aviso.assert_called_once()
+        self.assertEqual(aviso.call_args[0][0].pk, pedido.pk)
+
+    def test_no_se_avisa_si_la_transicion_no_es_valida_o_no_hay_permiso(self, aviso):
+        self._marcar(self.pedido())
+        self._marcar(self.pedido(estado=Pedido.Estado.EN_PROCESO), quien=self.ventas)
+        aviso.assert_not_called()
+
+
+@patch("apps.integracion.webhooks._post_webhook")
+class PayloadPedidoListoTest(Base):
+    def _payload(self, post, pedido):
+        notificar_pedido_listo(pedido)
+        ruta, datos = post.call_args[0]
+        self.assertEqual(ruta, "pedido-listo")
+        return datos
+
+    def test_con_sena_pagada_informa_el_saldo(self, post):
+        pedido = self.pedido(tipo_lente="con_receta", sena_pagada=True)
+        datos = self._payload(post, pedido)
+        self.assertEqual(datos["usuario_email"], "cli@h.com")
+        self.assertEqual(datos["detalle_pago"], "Saldo a abonar en el local: $6.000.")
+
+    def test_sin_sena_el_saldo_es_el_total(self, post):
+        datos = self._payload(post, self.pedido(tipo_lente="neutro"))
+        self.assertEqual(datos["detalle_pago"], "Saldo a abonar en el local: $10.000.")
+
+    def test_el_workflow_de_n8n_esta_para_provisionar(self, post):
+        flujos = {}
+        for ruta in Path(settings.BASE_DIR, "n8n", "workflows").glob("*.json"):
+            flujo = json.loads(ruta.read_text(encoding="utf-8"))
+            self.assertEqual(flujo["id"], ruta.stem)  # el entrypoint publica por nombre de archivo
+            flujos[flujo["name"]] = flujo
+        webhook, correo = flujos["pedido-listo"]["nodes"]
+        self.assertEqual(webhook["parameters"]["path"], "pedido-listo")
+        self.assertIn("está listo para retirar", correo["parameters"]["subject"])
+
+
+# ── HU-15: volver a comprar ─────────────────────────────────────────────────
+
+
+class VolverAComprarTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.cliente)
+
+    def _recomprar(self, pedido):
+        return self.client.post(reverse("pedidos:volver_a_comprar", args=[pedido.pk]))
+
+    def _carrito(self):
+        return self.client.get(reverse("pedidos:carrito")).context["recompra"]
+
+    def test_agrega_con_precio_actual_y_cantidades_del_pedido(self):
+        pedido = self.pedido((self.prod, 2), estado=Pedido.Estado.ENTREGADO)
+        Producto.objects.filter(pk=self.prod.pk).update(precio=Decimal("12500"))
+        # Sin seguir la redirección: abrir el carrito consume la lista.
+        self.assertRedirects(
+            self._recomprar(pedido), reverse("pedidos:carrito"), fetch_redirect_response=False
+        )
+        self.assertEqual(
+            self._carrito(),
+            [{"id": self.prod.pk, "nombre": "Aro", "precio": 12500.0, "cantidad": 2, "stock": 10}],
+        )
+        self.assertEqual(self._carrito(), [])  # se entrega una sola vez
+
+    def test_limita_al_stock_y_avisa_los_que_quedan_afuera(self):
+        sin_stock = self.producto("Agotado")
+        baja = self.producto("Discontinuado")
+        pedido = self.pedido((self.prod, 5), (sin_stock, 1), (baja, 1))
+        Producto.objects.filter(pk=self.prod.pk).update(stock_actual=3)
+        Producto.objects.filter(pk=sin_stock.pk).update(stock_actual=0)
+        Producto.objects.filter(pk=baja.pk).update(activo=False)
+        mensaje = self.mensajes(self._recomprar(pedido))[0]
+        self.assertIn("Agotado", mensaje)
+        self.assertIn("Discontinuado", mensaje)
+        self.assertEqual([(i["nombre"], i["cantidad"]) for i in self._carrito()], [("Aro", 3)])
+
+    def test_no_se_puede_con_un_pedido_ajeno(self):
+        otro = usuario("otro@h.com", "cliente")
+        self.assertEqual(self._recomprar(self.pedido(usuario=otro)).status_code, 404)
+
+    def test_solo_rol_cliente_y_solo_por_post(self):
+        pedido = self.pedido()
+        for quien in (self.ventas, self.gerencia):
+            self.client.force_login(quien)
+            self.assertEqual(self._recomprar(pedido).status_code, 403)
+        self.client.force_login(self.cliente)
+        r = self.client.get(reverse("pedidos:volver_a_comprar", args=[pedido.pk]))
+        self.assertEqual(r.status_code, 405)
+
+    def test_el_boton_esta_en_mis_pedidos_y_en_el_comprobante(self):
+        pedido = self.pedido()
+        accion = reverse("pedidos:volver_a_comprar", args=[pedido.pk])
+        for url in (reverse("pedidos:historial"), reverse("pedidos:comprobante", args=[pedido.pk])):
+            self.assertContains(self.client.get(url), accion)
+        self.client.force_login(self.gerencia)
+        self.assertNotContains(self.client.get(reverse("pedidos:historial")), "Volver a comprar")
+
+    def test_revisar_un_comprobante_viejo_no_vacia_el_carrito(self):
+        self.client.post(
+            reverse("pedidos:checkout"),
+            {"carrito_json": json.dumps([{"id": self.prod.pk, "cantidad": 1}]), "tipo_lente": "neutro"},
+        )
+        url = reverse("pedidos:comprobante", args=[Pedido.objects.get().pk])
+        vaciar = 'localStorage.removeItem("carrito")'
+        self.assertContains(self.client.get(url), vaciar)  # recién comprado
+        self.assertNotContains(self.client.get(url), vaciar)  # consultado después
+
+
+# ── Línea de tiempo ─────────────────────────────────────────────────────────
+
+
+class LineaDeTiempoTest(Base):
+    PASOS = ["Pendiente de validación", "En proceso", "Listo para retirar", "Entregado"]
+
+    def _paginas(self, pedido):
+        self.client.force_login(self.ventas)
+        detalle = self.client.get(reverse("pedidos:pedido_detalle", args=[pedido.pk]))
+        self.client.force_login(self.cliente)
+        comprobante = self.client.get(reverse("pedidos:comprobante", args=[pedido.pk]))
+        return [r.content.decode() for r in (detalle, comprobante)]
+
+    def test_los_pasos_son_exactamente_los_estados_reales(self):
+        for estado in ("pendiente_validacion", "en_proceso", "listo_retirar", "entregado"):
+            for pagina in self._paginas(self.pedido(estado=estado)):
+                pasos = [
+                    html.unescape(p).replace("\xa0", " ")
+                    for p in re.findall(r'class="pt-label">([^<]+)<', pagina)
+                ]
+                self.assertEqual(pasos, self.PASOS, estado)
+
+    def test_rechazado_se_muestra_con_el_motivo_una_vez(self):
+        pedido = self.pedido(estado="rechazado", motivo_rechazo="Receta vencida")
+        for pagina in self._paginas(pedido):
+            self.assertIn("<strong>Rechazado</strong> — Motivo: Receta vencida", pagina)
+            self.assertEqual(pagina.count("Receta vencida"), 1)
+            self.assertNotIn('class="pt-label"', pagina)
+            self.assertNotIn("¡Pedido registrado!", pagina)

@@ -181,6 +181,8 @@ Cliente                Ventas                Gerencia          n8n / MailHog
    │                     │  o Rechazar         │  ◄── webhook ──────┤
    │                     │                     │  (email simulado)  │
    │                     │                     ├─ Listo p/Retirar   │
+   │                     │                     │  ◄── webhook ──────┤
+   │                     │                     │  (mail al cliente) │
    │                     ├─ Marcar Entregado   │                    │
    │                     │                     │  ◄── webhook ──────┤
    │                     │                     │  (alerta stock)    │
@@ -222,7 +224,7 @@ optica-demo/
 | `vto` | Prueba Virtual 2D con OpenCV.js: detección facial Haar, overlay del armazón, calibración IPD, métricas de conversión | HU-06, HU-07, HU-13 |
 | `pedidos` | Carrito → checkout (con o sin receta) → comprobante; máquina de estados; PDF de orden de trabajo | HU-03, HU-08, HU-09, HU-10, HU-11, HU-15 |
 | `dashboard` | KPIs de ventas, gráficos Chart.js, alertas de stock crítico, exportación CSV | HU-12, HU-14 |
-| `integracion` | Webhooks fire-and-forget a n8n (pedido validado, stock crítico) | — |
+| `integracion` | Webhooks fire-and-forget a n8n (pedido validado, pedido listo para retirar, stock crítico) | — |
 
 ### Funcionalidades implementadas
 
@@ -235,11 +237,13 @@ optica-demo/
 | **Prueba Virtual (VTO)** | OpenCV.js: detección facial Haar, overlay del armazón a escala, controles de ajuste manual | HU-06, HU-07 |
 | Carrito | Gestión en `localStorage`, badge animado, persistencia entre páginas | HU-08 |
 | Checkout / Pago simulado | Creación del pedido con precios tomados siempre de la base (si cambiaron respecto del carrito, se avisa y se reconfirma), descuento de stock atómico (dos clientes no pueden comprar la última unidad), comprobante con timeline | HU-09 |
-| Panel operativo | Validar / Rechazar (repone el stock una sola vez) / Marcar Listo / Entregar; recetas adjuntas; registrar seña | HU-10 |
-| PDF orden de trabajo | Generado con ReportLab, incluye QR de verificación | HU-11 |
-| Dashboard gerencial | KPIs (ventas, ticket promedio, clientes nuevos, tasa de rechazo), 3 gráficos, alertas de stock, exportación CSV | HU-12, HU-14 |
-| Métricas VTO | Tasa de conversión VTO → pedido por período | HU-13 |
+| Panel operativo | Validar / Rechazar (repone el stock una sola vez) / Marcar Listo / Entregar; recetas adjuntas; registrar seña; alerta de pedidos demorados (pendientes de validación hace más de 12 horas, configurable con `PEDIDO_DEMORADO_HORAS`): aviso, filtro y filas resaltadas | HU-10 |
+| PDF orden de trabajo | Generado con ReportLab, incluye medidas de cada armazón, graduación, DNP y QR de verificación; un pedido "Con receta" sin esos datos completos no genera la orden y se indica qué falta | HU-11 |
+| Aviso de pedido listo | Al pasar a "Listo para Retirar" se envía un correo al cliente (n8n → MailHog) con el saldo a abonar en el local | HU-11 |
+| Dashboard gerencial | KPIs (ventas, ticket promedio, clientes nuevos, tasa de rechazo), 3 gráficos, productos más vendidos, armazones con bajo movimiento, alertas de stock, exportación CSV | HU-12, HU-14 |
+| Métricas VTO | Tasa de conversión VTO → pedido, ranking de los 10 modelos más probados y comparación de pruebas virtuales contra unidades vendidas por modelo (también en el CSV), por período | HU-13 |
 | Historial | Cliente ve sus pedidos; Gerencia ve todos con búsqueda por email | HU-15 |
+| Volver a comprar | Desde "Mis pedidos" o el comprobante propio, agrega al carrito los armazones del pedido que sigan activos y con stock (cantidades limitadas al stock, precio actual) y avisa cuáles quedaron afuera | HU-15 |
 
 ---
 
@@ -362,15 +366,15 @@ docker compose run --rm web python manage.py test
 ```
 
 ```
-Ran 414 tests — OK (0 failures, 0 errors; ~5 min)
+Ran 444 tests — OK (0 failures, 0 errors; ~5 min)
 ```
 
 | Módulo | Qué se prueba |
 |---|---|
 | `cuentas` | Login, registro, bloqueo de cuenta, redirección por rol |
 | `inventario` | CRUD, descuento/reposición de stock, filtros por forma/material, orden y paginación, marca duplicada, subida y validación de imágenes (tipo, tamaño, PNG con alfa), imágenes static vs. media, selección manual de precios (solo cambian los IDs enviados), redondeo a la centena en el sentido del ajuste, confirmación de un solo uso, edición con ventas simultáneas, galería tras subir una imagen, historial con detalle, precio de pedidos intacto, normalización de datos y seed |
-| `pedidos` | Máquina de estados, cálculo de seña, validación/rechazo, PDF, consentimiento de receta, acceso protegido a `receta_imagen`, comando `purgar_recetas`, coherencia del seed, precio tomado de la base en el checkout, concurrencia de stock con hilos reales (última unidad, rechazo doble, validar contra rechazar, deadlock) |
+| `pedidos` | Máquina de estados, cálculo de seña, validación/rechazo, PDF, consentimiento de receta, acceso protegido a `receta_imagen`, comando `purgar_recetas`, coherencia del seed, precio tomado de la base en el checkout, pedidos demorados, medidas y datos obligatorios en la orden de trabajo, aviso de pedido listo, volver a comprar, línea de tiempo, concurrencia de stock con hilos reales (última unidad, rechazo doble, validar contra rechazar, deadlock) |
 | `vto` | Registro de eventos VTO, métricas de conversión |
-| `dashboard` | KPIs, cálculo de tasa de rechazo, exportación CSV |
+| `dashboard` | KPIs, cálculo de tasa de rechazo, exportación CSV, bajo movimiento, ranking y comparación de pruebas virtuales, etiquetas de estado |
 | `integracion` | Webhook fire-and-forget (timeout, error de conexión) |
 | `optica` | Middleware de páginas de error (404, 403, 500) |

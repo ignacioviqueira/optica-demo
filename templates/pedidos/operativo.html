@@ -21,6 +21,23 @@
   {% endif %}
 </div>
 
+{% if cantidad_demorados %}
+<div class="alert alert-danger d-flex justify-content-between align-items-center flex-wrap gap-2" role="alert">
+  <span>
+    <strong>Prioridad alta:</strong>
+    Hay {{ cantidad_demorados }} pedido{{ cantidad_demorados|pluralize }}
+    pendiente{{ cantidad_demorados|pluralize }} hace más de {{ horas_demora }} horas
+  </span>
+  {% if solo_demorados %}
+  <a href="{% url 'pedidos:operativo' %}" class="btn btn-outline-danger btn-sm fw-medium">Ver todos</a>
+  {% else %}
+  <a href="{% url 'pedidos:operativo' %}?demorados=1" class="btn btn-danger btn-sm fw-medium">
+    Ver solo demorados
+  </a>
+  {% endif %}
+</div>
+{% endif %}
+
 <!-- Pestañas de estado -->
 <ul class="nav nav-tabs mb-3">
   <li class="nav-item">
@@ -81,6 +98,9 @@
   {% if estado_filtro %}
   <input type="hidden" name="estado" value="{{ estado_filtro }}">
   {% endif %}
+  {% if solo_demorados %}
+  <input type="hidden" name="demorados" value="1">
+  {% endif %}
   <div class="input-group" style="max-width:380px;">
     <input type="search" name="q" value="{{ q }}" class="form-control form-control-sm"
            placeholder="Buscar por email del cliente…">
@@ -109,7 +129,7 @@
       </thead>
       <tbody>
         {% for pedido in pedidos %}
-        <tr>
+        <tr{% if pedido.demorado %} class="table-warning"{% endif %}>
           <td class="fw-semibold num text-primary">
             #{{ pedido.pk|stringformat:"05d" }}
           </td>
@@ -141,6 +161,9 @@
           </td>
           <td class="text-center">
             {% include "pedidos/_badge_estado.html" with estado=pedido.estado %}
+            {% if pedido.demorado %}
+            <span class="badge badge-estado bg-danger d-block mt-1">Demorado</span>
+            {% endif %}
           </td>
           <td class="text-end">
             <a href="{% url 'pedidos:pedido_detalle' pedido.pk %}"

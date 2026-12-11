@@ -9,7 +9,7 @@
   {% include "pedidos/_badge_estado.html" with estado=pedido.estado %}
 </div>
 
-{% include "pedidos/_timeline.html" with estado=pedido.estado %}
+{% include "pedidos/_timeline.html" with estado=pedido.estado motivo=pedido.motivo_rechazo %}
 
 <div class="row g-4">
 
@@ -169,12 +169,6 @@
     {% elif not pedido.tipo_lente and not pedido.receta and not pedido.receta_imagen %}
     <div class="alert alert-secondary">
       <small>El cliente no adjuntó receta.</small>
-    </div>
-    {% endif %}
-
-    {% if pedido.motivo_rechazo %}
-    <div class="alert alert-danger">
-      <strong>Motivo de rechazo:</strong> {{ pedido.motivo_rechazo }}
     </div>
     {% endif %}
 

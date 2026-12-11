@@ -111,6 +111,9 @@ RECETAS_RETENCION_MESES = config("RECETAS_RETENCION_MESES", default=12, cast=int
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# HU-10: horas tras las cuales un pedido sin validar se marca como demorado.
+PEDIDO_DEMORADO_HORAS = config("PEDIDO_DEMORADO_HORAS", default=12, cast=int)
+
 # URL base de los webhooks de n8n (vacío → webhooks deshabilitados, tests pasan sin red)
 N8N_WEBHOOK_BASE = config("N8N_WEBHOOK_BASE", default="")
 # docker-compose define la variable para `web`: al correr tests se anula para que

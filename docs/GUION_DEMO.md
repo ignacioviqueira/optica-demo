@@ -9,11 +9,11 @@ inventario y precios → dashboard.
 | 1 | Login cliente | 0:20 | 0:20 |
 | 2 | Catálogo y filtros | 0:40 | 1:00 |
 | 3 | Detalle de producto | 0:25 | 1:25 |
-| 4 | **Prueba virtual** | 2:00 | 3:25 |
-| 5 | Pedido con receta | 1:20 | 4:45 |
-| 6 | Ventas valida | 1:10 | 5:55 |
-| 7 | Mail en MailHog | 0:25 | 6:20 |
-| 8 | Orden de trabajo y listo | 0:45 | 7:05 |
+| 4 | **Prueba virtual** | 1:50 | 3:15 |
+| 5 | Pedido con receta | 1:20 | 4:35 |
+| 6 | Ventas valida | 1:15 | 5:50 |
+| 7 | Mail en MailHog | 0:20 | 6:10 |
+| 8 | Orden de trabajo, listo y mail | 0:55 | 7:05 |
 | 9 | Entregado | 0:15 | 7:20 |
 | 10 | Inventario y precios | 1:10 | 8:30 |
 | 11 | Dashboard y cierre | 0:30 | **9:00** |
@@ -21,7 +21,7 @@ inventario y precios → dashboard.
 > Los tiempos son el presupuesto de cada tramo, con la explicación hablada incluida. Los clics
 > solos, automatizados, llevan menos de 2 minutos. Ensayalo con cronómetro y ajustá.
 >
-> **Si vas atrasado** (más de 6:30 al llegar al tramo 7): salteá MailHog o el PDF, y en el
+> **Si vas atrasado** (más de 6:20 al llegar al tramo 7): salteá MailHog o el PDF, y en el
 > inventario mostrá solo el historial de la actualización.
 
 ## Antes de arrancar
@@ -70,7 +70,7 @@ inventario y precios → dashboard.
 - Abrí **Wayfarer Ease** ($121.000). Mostrá la ficha técnica y las fotos.
 - Señalá **Prueba Virtual** y **Añadir al carrito**.
 
-## 4. Prueba virtual — VTO (2:00, el corazón de la demo)
+## 4. Prueba virtual — VTO (1:50, el corazón de la demo)
 
 - Clic en **Prueba Virtual**. La carga está **deshabilitada** hasta aceptar el consentimiento.
 - Resumí el aviso: es orientativa, no reemplaza la medición óptica, y la foto se procesa
@@ -99,10 +99,15 @@ inventario y precios → dashboard.
   entró al carrito, el sistema avisa y pide confirmar de nuevo."*
 - Confirmá → comprobante con estado **Pendiente de Validación**, seña del 40 % y
   "Consentimiento otorgado el …". **Anotá el número de pedido.**
+- Señalá el botón **Volver a comprar** (HU-15; también está en *Mis pedidos*), sin clickearlo.
+- Completá todos los datos OD/OI y la DNP: sin ellos no se puede generar la orden de trabajo.
 
-## 6. Ventas valida la receta (1:10)
+## 6. Ventas valida la receta (1:15)
 
 - Salir → entrar con `ventas@optica.demo` → **panel operativo**.
+- Arriba está el aviso **"Hay 2 pedidos pendientes hace más de 12 horas"** (HU-10): clic en
+  **Ver solo demorados**, mostrá las filas resaltadas con la etiqueta *Demorado* y volvé con
+  **Ver todos**.
 - Buscá por `cliente@optica.demo` y abrí el pedido.
 - Mostrá los datos OD/OI, la **imagen de la receta** (vista protegida: solo el dueño, Ventas y
   Gerencia) y el consentimiento.
@@ -110,15 +115,18 @@ inventario y precios → dashboard.
 - Decí: *"Al confirmar el pedido el stock se descuenta de forma atómica; dos clientes no
   pueden llevarse la última unidad."*
 
-## 7. Mail en MailHog (0:25)
+## 7. Mail en MailHog (0:20)
 
 - Pestaña de MailHog → correo *"Tu pedido #… está en proceso"*. Lo dispara el webhook a n8n.
 
-## 8. Orden de trabajo y listo (0:45)
+## 8. Orden de trabajo, listo y mail (0:55)
 
 - Salir → entrar con `gerencia@optica.demo` → **Pedidos** → el mismo pedido.
-- **Generar orden de trabajo (PDF)**: QR, datos del cliente y prescripción.
+- **Generar orden de trabajo (PDF)**: QR, datos del cliente, medidas del armazón y
+  prescripción con DNP (HU-11).
 - Volvé a la pestaña del pedido → **Marcar como Listo para Retirar**.
+- En MailHog aparece *"Tu pedido #… está listo para retirar"*, con el saldo a abonar en el
+  local (HU-11).
 
 ## 9. Entregado (0:15)
 
@@ -142,7 +150,11 @@ inventario y precios → dashboard.
 ## 11. Dashboard y cierre (0:30)
 
 - **Dashboard**: ventas, pedidos, ticket promedio, clientes nuevos, conversión del VTO,
-  gráfico de ventas y alertas de stock crítico.
+  gráfico de ventas, productos más vendidos y **con bajo movimiento** (HU-12), los **10 modelos
+  más probados** con sus ventas (HU-13) y alertas de stock crítico. El filtro de período
+  afecta a todos esos datos.
+- Si preguntan qué es una "prueba virtual": se cuenta cuando el cliente toca *Añadir al
+  carrito* dentro del probador.
 
 > Después de la demo quedan precios y pedidos modificados. Para repetirla desde cero:
 > `docker compose down -v` y `docker compose up`.

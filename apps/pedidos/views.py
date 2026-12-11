@@ -22,13 +22,18 @@ from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.cuentas.decorators import login_requerido, rol_requerido
-from apps.integracion.webhooks import notificar_pedido_validado, notificar_stock_critico
+from apps.integracion.webhooks import (
+    notificar_pedido_listo,
+    notificar_pedido_validado,
+    notificar_stock_critico,
+)
 from apps.inventario.models import Producto
 from apps.inventario.templatetags.inventario_extras import precio_ar
 
@@ -56,7 +61,9 @@ def _precio_del_carrito(item):
 
 @login_requerido
 def carrito(request):
-    return render(request, "pedidos/carrito.html")
+    return render(
+        request, "pedidos/carrito.html", {"recompra": request.session.pop("recompra", [])}
+    )
 
 
 @login_requerido
@@ -251,6 +258,7 @@ def checkout(request):
             messages.error(request, "No se pudo procesar el pedido. Intentá de nuevo.")
             return redirect("pedidos:checkout")
 
+        request.session["vaciar_carrito"] = pedido.pk
         return redirect("pedidos:comprobante", pedido_id=pedido.pk)
 
     return render(
@@ -275,7 +283,47 @@ def comprobante(request, pedido_id):
         pk=pedido_id,
         usuario=request.user,
     )
-    return render(request, "pedidos/comprobante.html", {"pedido": pedido})
+    vaciar = request.session.get("vaciar_carrito") == pedido.pk
+    if vaciar:
+        del request.session["vaciar_carrito"]
+    return render(
+        request, "pedidos/comprobante.html", {"pedido": pedido, "vaciar_carrito": vaciar}
+    )
+
+
+@rol_requerido("cliente")
+@require_POST
+def volver_a_comprar(request, pedido_id):
+    """
+    Pone en el carrito los armazones disponibles de un pedido propio (HU-15).
+
+    El carrito vive en localStorage: la vista deja los ítems en la sesión y la
+    pantalla del carrito los suma. El precio es el actual del catálogo.
+    """
+    pedido = get_object_or_404(Pedido, pk=pedido_id, usuario=request.user)
+    cantidades = {}
+    for detalle in pedido.detalles.select_related("producto"):
+        cantidades.setdefault(detalle.producto, 0)
+        cantidades[detalle.producto] += detalle.cantidad
+
+    items, afuera = [], []
+    for producto, cantidad in cantidades.items():
+        if not producto.activo or producto.stock_actual < 1:
+            afuera.append(str(producto))
+            continue
+        items.append(
+            {
+                "id": producto.pk,
+                "nombre": producto.nombre,
+                "precio": float(producto.precio),
+                "cantidad": min(cantidad, producto.stock_actual),
+                "stock": producto.stock_actual,
+            }
+        )
+    if afuera:
+        messages.warning(request, f"No están disponibles y quedaron afuera: {', '.join(afuera)}.")
+    request.session["recompra"] = items
+    return redirect("pedidos:carrito")
 
 
 @rol_requerido("cliente", "gerencia")
@@ -307,8 +355,15 @@ def operativo(request):
     """
     estado_filtro = request.GET.get("estado", "")
     q = request.GET.get("q", "").strip()
+    solo_demorados = request.GET.get("demorados") == "1"
+    demorados = Pedido.objects.filter(
+        estado=Pedido.Estado.PENDIENTE_VALIDACION, fecha__lt=Pedido.limite_demora()
+    )
 
     pedidos = Pedido.objects.select_related("usuario").prefetch_related("detalles")
+    if solo_demorados:
+        estado_filtro = Pedido.Estado.PENDIENTE_VALIDACION.value
+        pedidos = pedidos.filter(pk__in=demorados.values("pk"))
     if estado_filtro:
         pedidos = pedidos.filter(estado=estado_filtro)
     if q:
@@ -329,6 +384,9 @@ def operativo(request):
             "q": q,
             "contadores": contadores,
             "estados": Pedido.Estado,
+            "solo_demorados": solo_demorados,
+            "cantidad_demorados": demorados.count(),
+            "horas_demora": settings.PEDIDO_DEMORADO_HORAS,
         },
     )
 
@@ -353,6 +411,14 @@ def orden_trabajo_pdf(request, pedido_id):
         Pedido.objects.select_related("usuario", "receta").prefetch_related("detalles__producto"),
         pk=pedido_id,
     )
+    faltan = pedido.datos_receta_faltantes
+    if faltan:
+        messages.error(
+            request,
+            "No se puede generar la orden de trabajo: faltan datos de la receta "
+            f"({', '.join(faltan)}).",
+        )
+        return redirect("pedidos:pedido_detalle", pedido_id=pedido.pk)
     # Si hay imagen de receta, el PDF enlaza a la vista protegida (login + dueño/ventas/
     # gerencia) en vez de exponer la ruta de /media/ directamente.
     receta_imagen_url = None
@@ -488,14 +554,17 @@ class MarcarListoView(APIView):
                 {"error": "Acción reservada para gerencia"},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        pedido = get_object_or_404(Pedido, pk=pk)
-        if pedido.estado != Pedido.Estado.EN_PROCESO:
-            return Response(
-                {"error": "Solo se pueden marcar como listos pedidos en proceso"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        pedido.estado = Pedido.Estado.LISTO_RETIRAR
-        pedido.save()
+        # Fila bloqueada: dos clics simultáneos no mandan dos correos.
+        with transaction.atomic():
+            pedido = get_object_or_404(Pedido.objects.select_for_update(), pk=pk)
+            if pedido.estado != Pedido.Estado.EN_PROCESO:
+                return Response(
+                    {"error": "Solo se pueden marcar como listos pedidos en proceso"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            pedido.estado = Pedido.Estado.LISTO_RETIRAR
+            pedido.save()
+        notificar_pedido_listo(pedido)
         return Response({"estado": pedido.get_estado_display()})
 
 

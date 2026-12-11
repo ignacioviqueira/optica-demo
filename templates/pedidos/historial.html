@@ -89,8 +89,16 @@
             <a href="{% url 'pedidos:pedido_detalle' pedido.pk %}"
                class="btn btn-outline-primary btn-sm fw-medium">Ver →</a>
             {% else %}
-            <a href="{% url 'pedidos:comprobante' pedido.pk %}"
-               class="btn btn-outline-secondary btn-sm fw-medium">Ver →</a>
+            <div class="d-flex gap-2 justify-content-end">
+              <form method="post" action="{% url 'pedidos:volver_a_comprar' pedido.pk %}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-outline-success btn-sm fw-medium text-nowrap">
+                  Volver a comprar
+                </button>
+              </form>
+              <a href="{% url 'pedidos:comprobante' pedido.pk %}"
+                 class="btn btn-outline-secondary btn-sm fw-medium text-nowrap">Ver →</a>
+            </div>
             {% endif %}
           </td>
         </tr>

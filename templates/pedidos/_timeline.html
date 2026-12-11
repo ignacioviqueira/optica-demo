@@ -1,9 +1,11 @@
-{% comment %}Include: timeline/stepper del ciclo de vida de un pedido. Var: estado{% endcomment %}
+{% comment %}Include: timeline/stepper del ciclo de vida de un pedido. Vars: estado, motivo{% endcomment %}
 {% if estado == "rechazado" %}
 <div class="d-flex align-items-center gap-2 rounded-3 px-3 py-2 mb-4"
      style="background:#fee2e2;border:1px solid #fca5a5;">
   <span style="color:#991b1b;font-size:1rem;line-height:1;">✕</span>
-  <span style="color:#991b1b;font-weight:600;font-size:.875rem;">Pedido rechazado</span>
+  <span style="color:#991b1b;font-size:.875rem;">
+    <strong>Rechazado</strong>{% if motivo %} — Motivo: {{ motivo }}{% endif %}
+  </span>
 </div>
 {% else %}
 <div class="pedido-timeline">
@@ -12,13 +14,13 @@
   {% if estado == "en_proceso" or estado == "listo_retirar" or estado == "entregado" %}
   <div class="pt-step pt-done">
     <div class="pt-circle">✓</div>
-    <span class="pt-label">Confirmado</span>
+    <span class="pt-label">Pendiente de validación</span>
   </div>
   <div class="pt-connector pt-conn-done"></div>
   {% else %}
   <div class="pt-step pt-active">
     <div class="pt-circle">1</div>
-    <span class="pt-label">Confirmado</span>
+    <span class="pt-label">Pendiente de validación</span>
   </div>
   <div class="pt-connector"></div>
   {% endif %}

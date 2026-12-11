@@ -5,6 +5,8 @@
 {% block content %}
 <h2 class="fw-bold mb-4">Carrito de compras</h2>
 
+{{ recompra|json_script:"recompra" }}
+
 <div id="carrito-vacio" class="card border-0 shadow-sm d-none">
   <div class="card-body carrito-empty">
     <span class="empty-icon">🛒</span>
@@ -121,6 +123,24 @@ function actualizarBadge() {
   }
 }
 
+// "Volver a comprar": suma lo que preparó el servidor, sin pasar el stock disponible.
+function sumarRecompra() {
+  const nuevos = JSON.parse(document.getElementById("recompra").textContent);
+  if (!nuevos.length) return;
+  const carrito = JSON.parse(localStorage.getItem("carrito") || "[]");
+  nuevos.forEach(({ id, nombre, precio, cantidad, stock }) => {
+    const item = carrito.find(i => i.id == id);
+    if (item) {
+      item.cantidad = Math.min(item.cantidad + cantidad, stock);
+      item.precio = precio;
+    } else {
+      carrito.push({ id, nombre, precio, cantidad });
+    }
+  });
+  localStorage.setItem("carrito", JSON.stringify(carrito));
+}
+
+sumarRecompra();
 renderCarrito();
 actualizarBadge();
 </script>

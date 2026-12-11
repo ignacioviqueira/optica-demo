@@ -12,6 +12,8 @@ import logging
 import requests
 from django.conf import settings
 
+from apps.inventario.templatetags.inventario_extras import precio_ar
+
 logger = logging.getLogger(__name__)
 
 _TIMEOUT = 3  # segundos; n8n local responde en <100 ms normalmente
@@ -61,5 +63,23 @@ def notificar_stock_critico(producto) -> None:
             "stock_actual": producto.stock_actual,
             "stock_minimo": producto.stock_minimo,
             "deficit": max(0, producto.stock_minimo - producto.stock_actual),
+        },
+    )
+
+
+def notificar_pedido_listo(pedido) -> None:
+    """Dispara el flujo 'pedido-listo' cuando el pedido pasa a Listo para retirar (HU-11)."""
+    saldo = pedido.saldo_a_abonar
+    detalle_pago = (
+        f"Saldo a abonar en el local: ${precio_ar(saldo)}." if saldo > 0 else ""
+    )
+    _post_webhook(
+        "pedido-listo",
+        {
+            "pedido_id": pedido.pk,
+            "usuario_email": pedido.usuario.email,
+            "usuario_nombre": pedido.usuario.get_full_name() or pedido.usuario.email,
+            "saldo": str(saldo),
+            "detalle_pago": detalle_pago,
         },
     )

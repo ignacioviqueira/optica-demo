@@ -10,6 +10,7 @@ de cristales con prescripción implica un anticipo del 40 % para cubrir
 el costo de los lentes antes de la entrega.
 """
 
+from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
@@ -158,6 +159,30 @@ class Pedido(models.Model):
     def __str__(self):
         return f"Pedido #{self.pk} — {self.usuario} [{self.get_estado_display()}]"
 
+    @staticmethod
+    def limite_demora():
+        """Los pedidos pendientes creados antes de este momento están demorados (HU-10)."""
+        return timezone.now() - timedelta(hours=settings.PEDIDO_DEMORADO_HORAS)
+
+    @property
+    def demorado(self) -> bool:
+        return self.estado == self.Estado.PENDIENTE_VALIDACION and self.fecha < self.limite_demora()
+
+    @property
+    def datos_receta_faltantes(self) -> list[str]:
+        """Datos obligatorios para fabricar que faltan (HU-11). Vacío si no lleva receta."""
+        if self.tipo_lente != self.TipoLente.CON_RECETA:
+            return []
+        campos = [
+            ("esfera_od", "esfera OD"), ("cilindro_od", "cilindro OD"), ("eje_od", "eje OD"),
+            ("esfera_oi", "esfera OI"), ("cilindro_oi", "cilindro OI"), ("eje_oi", "eje OI"),
+            ("dnp", "DNP"),
+        ]
+        return [
+            nombre for campo, nombre in campos
+            if self.receta is None or getattr(self.receta, campo) is None
+        ]
+
     @property
     def requiere_sena(self) -> bool:
         """Solo los pedidos con receta requieren seña; los demás se pagan al retirar."""
@@ -174,6 +199,11 @@ class Pedido(models.Model):
     def saldo(self) -> Decimal:
         """Monto restante a cobrar al momento de la entrega (total − seña)."""
         return self.total - self.sena_monto
+
+    @property
+    def saldo_a_abonar(self) -> Decimal:
+        """Lo que el cliente todavía debe: descuenta la seña solo si ya la pagó."""
+        return self.saldo if self.sena_pagada else self.total
 
 
 class DetallePedido(models.Model):

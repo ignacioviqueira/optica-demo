@@ -9,6 +9,7 @@ from .views import (
     orden_trabajo_pdf,
     pedido_detalle,
     receta_imagen,
+    volver_a_comprar,
 )
 
 app_name = "pedidos"
@@ -18,6 +19,7 @@ urlpatterns = [
     path("checkout/", checkout, name="checkout"),
     path("comprobante/<int:pedido_id>/", comprobante, name="comprobante"),
     path("historial/", historial, name="historial"),
+    path("<int:pedido_id>/volver-a-comprar/", volver_a_comprar, name="volver_a_comprar"),
     path("operativo/", operativo, name="operativo"),
     path("operativo/<int:pedido_id>/", pedido_detalle, name="pedido_detalle"),
     path("operativo/<int:pedido_id>/orden-trabajo/", orden_trabajo_pdf, name="orden_trabajo_pdf"),

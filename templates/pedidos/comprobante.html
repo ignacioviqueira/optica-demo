@@ -8,15 +8,19 @@
 
     <!-- Banner -->
     <div class="text-center mb-4">
+      {% if pedido.estado == "pendiente_validacion" %}
       <div class="display-5 mb-2 text-success">✓</div>
       <h3 class="fw-bold">¡Pedido registrado!</h3>
       <p class="text-muted">Tu pedido está pendiente de validación por el equipo de ventas.</p>
+      {% else %}
+      <h3 class="fw-bold">Pedido #{{ pedido.pk|stringformat:"05d" }}</h3>
+      {% endif %}
     </div>
 
     <!-- Timeline -->
     <div class="card border-0 shadow-sm mb-4">
       <div class="card-body px-4 pt-3 pb-2">
-        {% include "pedidos/_timeline.html" with estado=pedido.estado %}
+        {% include "pedidos/_timeline.html" with estado=pedido.estado motivo=pedido.motivo_rechazo %}
       </div>
     </div>
 
@@ -193,7 +197,13 @@
     </div>
 
     <!-- Acciones -->
-    <div class="d-flex gap-2 justify-content-center">
+    <div class="d-flex gap-2 justify-content-center flex-wrap">
+      {% if user.rol == "cliente" %}
+      <form method="post" action="{% url 'pedidos:volver_a_comprar' pedido.pk %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-outline-success">Volver a comprar</button>
+      </form>
+      {% endif %}
       <a href="{% url 'pedidos:historial' %}" class="btn btn-outline-primary">
         Mis pedidos
       </a>
@@ -207,9 +217,11 @@
 {% endblock %}
 
 {% block scripts %}
+{% if vaciar_carrito %}
 <script>
 localStorage.removeItem("carrito");
 const badge = document.getElementById("badge-carrito");
 if (badge) { badge.textContent = "0"; badge.classList.add("d-none"); }
 </script>
+{% endif %}
 {% endblock %}

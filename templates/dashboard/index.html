@@ -183,7 +183,40 @@
         </div>
       </div>
 
-      <div class="col-md-6" id="vto">
+      <div class="col-md-6">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-header">Armazones con bajo movimiento</div>
+          {% if bajo_movimiento %}
+          <div class="table-responsive">
+            <table class="table table-sm table-striped table-hover align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>Armazón</th>
+                  <th class="text-center">Vendidas</th>
+                  <th class="text-center">Stock</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for prod in bajo_movimiento %}
+                <tr>
+                  <td class="small fw-medium">{{ prod.marca }} {{ prod.nombre }}</td>
+                  <td class="text-center small">{{ prod.vendidas }}</td>
+                  <td class="text-center small">{{ prod.stock_actual }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <div class="empty-state py-4">
+            <span class="empty-icon">👓</span>
+            <p class="empty-title">Sin armazones activos</p>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="col-12" id="vto">
         <div class="card border-0 shadow-sm h-100">
           <div class="card-header d-flex align-items-center gap-2">
             Pruebas virtuales
@@ -193,7 +226,33 @@
           </div>
           <div class="card-body" style="min-height:220px; position:relative;">
             {% if total_pruebas %}
-              <canvas id="chartVTO"></canvas>
+              <div class="row g-3 align-items-center">
+                <div class="col-12" style="height:270px; position:relative;">
+                  <canvas id="chartVTO"></canvas>
+                </div>
+                <div class="col-12 table-responsive">
+                  <table class="table table-sm table-striped align-middle mb-0">
+                    <thead>
+                      <tr>
+                        <th>Modelo</th>
+                        <th class="text-center">Pruebas virtuales</th>
+                        <th class="text-center">Unidades vendidas</th>
+                        <th class="text-end">Ventas / pruebas</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% for m in pruebas_vs_ventas %}
+                      <tr>
+                        <td class="small fw-medium">{{ m.modelo }}</td>
+                        <td class="text-center small">{{ m.pruebas }}</td>
+                        <td class="text-center small">{{ m.vendidas }}</td>
+                        <td class="text-end small">{{ m.porcentaje }}%</td>
+                      </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             {% else %}
               <div class="empty-state">
                 <span class="empty-icon">👓</span>
@@ -293,15 +352,7 @@
                   <td class="small">{{ p.usuario.get_full_name|default:p.usuario.email }}</td>
                   <td class="text-end small">${{ p.total|precio_ar }}</td>
                   <td class="text-center">
-                    {% if p.estado == "pendiente_validacion" %}
-                      <span class="badge bg-warning text-dark badge-estado">Pendiente</span>
-                    {% elif p.estado == "en_proceso" %}
-                      <span class="badge bg-primary badge-estado">En proceso</span>
-                    {% elif p.estado == "listo" %}
-                      <span class="badge bg-success badge-estado">Listo</span>
-                    {% elif p.estado == "rechazado" %}
-                      <span class="badge bg-danger badge-estado">Rechazado</span>
-                    {% endif %}
+                    {% include "pedidos/_badge_estado.html" with estado=p.estado %}
                   </td>
                 </tr>
                 {% endfor %}
@@ -331,7 +382,7 @@ const ventasData    = {{ chart_ventas_json|safe }};
 const productosData = {{ chart_productos_json|safe }};
 const vtoData       = {{ chart_vto_json|safe }};
 
-const PALETTE = ['#2563eb','#16a34a','#d97706','#dc2626','#9333ea','#0ea5e9','#f97316','#64748b'];
+const PALETTE = ['#2563eb','#16a34a','#d97706','#dc2626','#9333ea','#0ea5e9','#f97316','#64748b','#db2777','#0d9488'];
 
 Chart.defaults.font.family = "'Inter', system-ui, sans-serif";
 Chart.defaults.font.size   = 12;

@@ -48,7 +48,7 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
     El PDF contiene:
       - Encabezado con número de pedido, fecha y QR de verificación.
       - Datos del cliente.
-      - Tabla de productos con precios unitarios y total.
+      - Tabla de productos con medidas del armazón, precios unitarios y total.
       - Tabla de prescripción óptica (OD, OI, DNP) si está digitalizada,
         o aviso de receta física pendiente.
       - Cuadro de observaciones técnicas en blanco (para anotaciones del óptico).
@@ -156,6 +156,7 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
     prod_header = [
         Paragraph("<b>Producto</b>", label),
         Paragraph("<b>Marca</b>", label),
+        Paragraph("<b>Medidas</b>", label),
         Paragraph("<b>Cant.</b>", label),
         Paragraph("<b>P. Unit.</b>", label),
         Paragraph("<b>Subtotal</b>", label),
@@ -166,6 +167,7 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
             [
                 Paragraph(d.producto.nombre, body),
                 Paragraph(d.producto.marca, body),
+                Paragraph(d.producto.medidas or "—", body),
                 Paragraph(str(d.cantidad), body),
                 Paragraph(f"${d.precio_unitario:,.2f}", body),
                 Paragraph(f"${d.subtotal:,.2f}", body),
@@ -177,12 +179,13 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
             Paragraph("", body),
             Paragraph("", body),
             Paragraph("", body),
+            Paragraph("", body),
             Paragraph("<b>TOTAL:</b>", ParagraphStyle("bold_right", parent=body, alignment=2)),
             Paragraph(f"<b>${pedido.total:,.2f}</b>", body),
         ]
     )
 
-    prod_tbl = Table(prod_rows, colWidths=[6.5 * cm, 3 * cm, 1.5 * cm, 2.5 * cm, 2.5 * cm])
+    prod_tbl = Table(prod_rows, colWidths=[4 * cm, 2.6 * cm, 3.2 * cm, 1.2 * cm, 2.5 * cm, 2.5 * cm])
     prod_tbl.setStyle(
         TableStyle(
             [

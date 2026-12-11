@@ -16,8 +16,8 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.db.models import Count, F, Sum
-from django.db.models.functions import TruncDate, TruncMonth
+from django.db.models import Count, F, Q, Sum
+from django.db.models.functions import Coalesce, TruncDate, TruncMonth
 from django.http import HttpResponse
 from django.shortcuts import render
 from django.utils.timezone import localdate, localtime
@@ -31,7 +31,8 @@ User = get_user_model()
 
 # Límites de los listados del dashboard (ajustar aquí si se quiere mostrar más/menos)
 _TOP_PRODUCTOS_LIMIT = 8  # productos más vendidos en el chart de barras
-_TOP_VTO_LIMIT = 6  # modelos más probados en VTO
+_TOP_VTO_LIMIT = 10  # modelos más probados en VTO
+_BAJO_MOVIMIENTO_LIMIT = 8  # armazones activos que menos se venden
 _STOCK_CRITICO_LIMIT = 10  # alertas de stock en la tabla del dashboard
 _PEDIDOS_RECIENTES_LIMIT = 8  # pedidos recientes en la tabla inferior
 
@@ -63,6 +64,45 @@ def _apply_period(qs, field, fecha_inicio, fecha_fin):
 def _safe_json(data) -> str:
     """json.dumps escapando <, > y & para inyección segura en bloque <script>."""
     return json.dumps(data).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def _bajo_movimiento(pedidos_activos):
+    """Armazones activos con menos unidades vendidas en el período, incluidos los de 0 (HU-12)."""
+    return list(
+        Producto.objects.filter(activo=True)
+        .annotate(
+            vendidas=Coalesce(
+                Sum("detalles__cantidad", filter=Q(detalles__pedido__in=pedidos_activos)), 0
+            )
+        )
+        .order_by("vendidas", "-stock_actual", "marca", "nombre")[:_BAJO_MOVIMIENTO_LIMIT]
+    )
+
+
+def _pruebas_vs_ventas(vto_qs, pedidos_activos):
+    """Modelos más probados del período con sus unidades vendidas (HU-13), por pruebas."""
+    top = list(
+        vto_qs.values("producto_id", "producto__nombre", "producto__marca")
+        .annotate(pruebas=Count("id"))
+        .order_by("-pruebas", "producto__nombre")[:_TOP_VTO_LIMIT]
+    )
+    ventas = dict(
+        DetallePedido.objects.filter(
+            pedido__in=pedidos_activos, producto_id__in=[t["producto_id"] for t in top]
+        )
+        .values_list("producto_id")
+        .annotate(unidades=Sum("cantidad"))
+    )
+    return [
+        {
+            "nombre": t["producto__nombre"],
+            "modelo": f"{t['producto__marca']} {t['producto__nombre']}",
+            "pruebas": t["pruebas"],
+            "vendidas": ventas.get(t["producto_id"], 0),
+            "porcentaje": round(ventas.get(t["producto_id"], 0) / t["pruebas"] * 100, 1),
+        }
+        for t in top
+    ]
 
 
 @rol_requerido("gerencia")
@@ -166,14 +206,10 @@ def index(request):
     }
 
     # ── Chart: VTO top modelos ────────────────────────────────────────────────
-    top_vto = (
-        vto_qs.values("producto__nombre")
-        .annotate(pruebas=Count("id"))
-        .order_by("-pruebas")[:_TOP_VTO_LIMIT]
-    )
+    pruebas_vs_ventas = _pruebas_vs_ventas(vto_qs, pedidos_activos)
     chart_vto = {
-        "labels": [v["producto__nombre"] for v in top_vto],
-        "pruebas": [v["pruebas"] for v in top_vto],
+        "labels": [m["nombre"] for m in pruebas_vs_ventas],
+        "pruebas": [m["pruebas"] for m in pruebas_vs_ventas],
     }
 
     # ── Stock crítico (HU-14) ─────────────────────────────────────────────────
@@ -213,6 +249,8 @@ def index(request):
         "stock_critico": stock_critico,
         "alertas_stock_count": alertas_stock_count,
         "pedidos_recientes": pedidos_recientes,
+        "bajo_movimiento": _bajo_movimiento(pedidos_activos),
+        "pruebas_vs_ventas": pruebas_vs_ventas,
     }
     return render(request, "dashboard/index.html", context)
 
@@ -254,5 +292,12 @@ def export_csv(request):
                 tiene_receta,
             ]
         )
+
+    # Segunda sección: pruebas virtuales vs. ventas por modelo (HU-13)
+    vto_qs = _apply_period(EventoVTO.objects.all(), "timestamp", fecha_inicio, fecha_fin)
+    writer.writerow([])
+    writer.writerow(["Modelo", "Pruebas virtuales", "Unidades vendidas", "Ventas / pruebas (%)"])
+    for m in _pruebas_vs_ventas(vto_qs, pedidos.exclude(estado=Pedido.Estado.RECHAZADO)):
+        writer.writerow([m["modelo"], m["pruebas"], m["vendidas"], m["porcentaje"]])
 
     return response
