@@ -258,15 +258,24 @@ optica-demo/
 
 El comando `seed_demo` (que corre automáticamente al levantar) carga:
 
-- **27 usuarios**: 1 de Gerencia, 1 de Ventas y 25 clientes (el de demo, clientes con historial
-  de compras y otros que solo usaron el probador, para que la conversión no sea 100 %)
+- **Usuarios**: 1 de Gerencia, 1 de Ventas y unos 185 clientes (el de demo, clientes con compras
+  y otros que solo usaron el probador), con fechas de registro repartidas en el último año y
+  anteriores a su primer pedido, para que "Clientes nuevos" cambie según el período
 - **1 categoría** — Armazones — con **30 productos** de marcas reales (Ray-Ban, Oakley, Gucci,
   Tom Ford, etc.), imágenes de catálogo y PNGs de overlay VTO; 3 en stock crítico para
   disparar alertas HU-14
-- **128 pedidos**: 120 históricos en los últimos 12 meses (máximo 3 por día, sin domingos;
-  60 % en los 6 meses más recientes) y 8 recientes para recorrer la máquina de estados
-- **300 eventos VTO** distribuidos por popularidad de marca en los últimos 12 meses (alimentan
-  métricas HU-13 del dashboard)
+- **Unos 133 pedidos**: 120 históricos en los últimos 11 meses (máximo 3 por día, sin domingos;
+  60 % en los 6 meses más recientes) y el resto recientes, para recorrer la máquina de estados y
+  que "Hoy" y "Semana" tengan datos. Los motivos de rechazo corresponden al tipo de lente, las
+  recetas tienen graduaciones plausibles (ambos ojos parecidos) y la seña es anterior a la entrega
+- **Unas 800 pruebas virtuales** en sesiones (un cliente prueba de 2 a 6 modelos el mismo día).
+  Parte de los pedidos está precedida por una sesión con el mismo armazón y el resto de las
+  sesiones no termina en compra: cada modelo tiene más pruebas que unidades vendidas y la
+  conversión queda entre 20 % y 45 % (HU-13)
+
+Las semillas son fijas, pero las fechas son relativas al día en que se cargan: para una
+presentación conviene regenerar la base ese mismo día (`docker compose down -v` y volver a
+levantar).
 
 Al levantar, el seed corre solo si la base está vacía. El comando es **idempotente**: ejecutarlo más de una vez no duplica registros. Los pedidos con
 tipo de lente "Con receta" quedan con `consentimiento_receta_en` cargado (misma fecha que el
@@ -384,7 +393,7 @@ docker compose run --rm web python manage.py test
 ```
 
 ```
-Ran 460 tests — OK (0 failures, 0 errors; ~5 min)
+Ran 495 tests — OK (0 failures, 0 errors; ~5 min)
 ```
 
 | Módulo | Qué se prueba |

@@ -71,7 +71,7 @@
               <span class="kpi-label">Ventas totales</span>
             </div>
             <div class="kpi-value text-primary">${{ ventas_total|precio_ar }}</div>
-            <div class="kpi-sub">{{ volumen_pedidos }} pedido{{ volumen_pedidos|pluralize }}</div>
+            <div class="kpi-sub">{{ volumen_pedidos }} pedido{{ volumen_pedidos|pluralize }}, sin contar rechazados</div>
           </div>
         </div>
       </div>
@@ -85,7 +85,7 @@
               <span class="kpi-label">Pedidos</span>
             </div>
             <div class="kpi-value text-success">{{ volumen_pedidos }}</div>
-            <div class="kpi-sub">{{ pedidos_rechazados_count }} rechazado{{ pedidos_rechazados_count|pluralize }}</div>
+            <div class="kpi-sub">aparte: {{ pedidos_rechazados_count }} rechazado{{ pedidos_rechazados_count|pluralize }}</div>
           </div>
         </div>
       </div>
@@ -99,7 +99,7 @@
               <span class="kpi-label">Ticket promedio</span>
             </div>
             <div class="kpi-value" style="color:#7c3aed;">${{ ticket_promedio|precio_ar }}</div>
-            <div class="kpi-sub">por pedido concretado</div>
+            <div class="kpi-sub">por pedido, sin contar rechazados</div>
           </div>
         </div>
       </div>
@@ -143,7 +143,7 @@
             <div class="kpi-value text-warning">{{ tasa_conversion }}%</div>
             <div class="kpi-sub">
               {{ conversiones_vto }} de {{ usuarios_con_vto_count }}
-              usuario{{ usuarios_con_vto_count|pluralize }} con VTO
+              cliente{{ usuarios_con_vto_count|pluralize }} que {{ usuarios_con_vto_count|pluralize:"probó,probaron" }} también {{ conversiones_vto|pluralize:"hizo,hicieron" }} un pedido
             </div>
           </div>
         </div>
@@ -172,7 +172,7 @@
 
       <div class="col-md-6" id="productos">
         <div class="card border-0 shadow-sm h-100">
-          <div class="card-header">Productos más vendidos</div>
+          <div class="card-header">Productos más vendidos (unidades)</div>
           <div class="card-body" style="min-height:220px; position:relative;">
             <canvas id="chartProductos"></canvas>
             <div id="chartProdEmpty" class="empty-state d-none">
@@ -222,6 +222,7 @@
             Pruebas virtuales
             {% if total_pruebas %}
               <span class="badge bg-primary rounded-pill">{{ total_pruebas }}</span>
+              <span class="text-2xs text-muted fw-normal ms-auto">total del período · gráfico y tabla: 10 modelos más probados</span>
             {% endif %}
           </div>
           <div class="card-body" style="min-height:220px; position:relative;">
@@ -273,7 +274,7 @@
       <div class="col-md-5" id="stock">
         <div class="card border-0 shadow-sm h-100">
           <div class="card-header d-flex justify-content-between align-items-center">
-            <span>Alertas de stock</span>
+            <span>Alertas de stock (hoy)</span>
             {% if alertas_stock_count %}
               <span class="badge bg-danger rounded-pill">{{ alertas_stock_count }}</span>
             {% else %}
@@ -322,7 +323,7 @@
       <div class="col-md-7" id="recientes">
         <div class="card border-0 shadow-sm h-100">
           <div class="card-header d-flex justify-content-between align-items-center">
-            <span>Pedidos recientes</span>
+            <span>Pedidos recientes (últimos 8, todos los períodos)</span>
             <a href="{% url 'pedidos:operativo' %}"
                class="btn btn-outline-primary btn-sm fw-medium">
               Ver todos →
@@ -427,6 +428,7 @@ if (ventasData.labels.length) {
         },
         y1: {
           position: 'right',
+          beginAtZero: true,
           grid: { drawOnChartArea: false },
           ticks: { precision: 0 },
         },

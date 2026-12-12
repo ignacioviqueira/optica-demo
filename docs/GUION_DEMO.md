@@ -29,7 +29,9 @@ inventario y precios → dashboard.
 1. **Con internet, días antes:** `docker compose up --build` para construir la imagen y
    descargar `postgres`, `n8n` y `mailhog`. Ejecutalo desde una terminal parada en `C:\...`
    con **mayúscula**: con `c:\...` el build falla con `additional privileges requested`.
-2. **El día de la defensa, para empezar con datos limpios** (un rato antes):
+2. **El día de la defensa, para empezar con datos limpios** (un rato antes, y ese mismo día: las
+   fechas sembradas son relativas al momento de la carga, así que con una base de días anteriores
+   "Hoy" queda vacío y aparecen más pedidos demorados):
    ```bash
    docker compose down -v
    docker compose up        # sin --build

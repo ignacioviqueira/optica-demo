@@ -8,30 +8,36 @@ omiten (get_or_create) o se borran y recrean (pedidos y eventos VTO).
 
 Qué genera:
   - 3 usuarios principales (gerencia, ventas, cliente) con contraseñas conocidas.
-  - 13 clientes adicionales con pedidos históricos y 10 clientes VTO-solo.
+  - Unos 175 clientes con fecha de alta repartida en el último año: una parte compra
+    y el resto solo usa el probador.
   - 30+ armazones de marcas reales con imágenes y datos de VTO.
-  - 120 pedidos históricos en los últimos 12 meses (distribución realista:
-    60 % en los 6 meses recientes, máximo 3 pedidos por día, sin domingos).
-  - 8 pedidos activos recientes en diferentes estados para el panel operativo.
-  - 300 eventos de prueba virtual (VTO) con distribución por popularidad de marca.
+  - 120 pedidos históricos y 13 recientes, numerados en orden cronológico, con
+    recetas, seña, entrega y motivo de rechazo coherentes entre sí.
+  - Pruebas virtuales en sesiones (una foto, de 2 a 6 modelos). Una parte precede
+    a una compra; el resto no termina en pedido.
 
-Por qué esta distribución:
-  El dashboard necesita datos suficientes para mostrar tendencias en los gráficos
-  y métricas de conversión VTO no triviales.  Los pedidos activos cubren todos los
-  estados de la máquina para que la demo pueda recorrer el flujo completo.
+Invariantes que el dashboard muestra y los tests verifican, en Hoy, Semana, Mes y
+Todo: cada modelo vendido tiene más pruebas que unidades vendidas y la conversión
+VTO queda entre 20 % y 45 %.
+
+Las fechas son relativas al momento de sembrar (semillas fijas): para que "Hoy"
+tenga datos conviene regenerar la base el mismo día de la demo.
 """
 
 import datetime
+import io
 import random
+from collections import Counter
 from decimal import Decimal
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.core.files import File
+from django.contrib.auth.hashers import make_password
+from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand
 from django.db import transaction
-from django.db.models import F
 from django.utils import timezone
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from apps.inventario.models import Categoria, Producto, ProductoImagen
 from apps.pedidos.models import DetallePedido, Pedido, Receta
@@ -687,7 +693,7 @@ CLIENTES_DEMO = [
     },
 ]
 
-# Clientes que solo usan VTO (sin pedidos) — para que la tasa de conversión sea < 100%
+# Clientes que solo usan VTO (sin pedidos)
 CLIENTES_VTO_SOLO = [
     {
         "email": "paula.soto@demo.com",
@@ -751,13 +757,46 @@ CLIENTES_VTO_SOLO = [
     },
 ]
 
-MOTIVOS_RECHAZO = [
-    "Receta ilegible",
-    "Cliente no retiró en el plazo indicado",
-    "Datos de receta incompletos",
-    "Stock del armazón sin reposición",
-    "Receta vencida (más de 1 año de antigüedad)",
+# Clientes generados además de los nombrados arriba
+NOMBRES = [
+    "Julieta", "Bruno", "Micaela", "Joaquín", "Rocío", "Franco", "Antonella", "Ezequiel",
+    "Daniela", "Gonzalo", "Victoria", "Leandro", "Brenda", "Maximiliano", "Soledad",
+    "Federico", "Aldana", "Ramiro", "Pilar", "Cristian", "Guadalupe", "Hernán", "Abril",
+    "Sebastián", "Jimena", "Matías", "Lorena", "Esteban", "Carla", "Pablo",
 ]
+APELLIDOS = [
+    "Gutiérrez", "Molina", "Castro", "Ortega", "Suárez", "Ramos", "Vega", "Medina",
+    "Aguirre", "Cabrera", "Figueroa", "Peralta", "Ledesma", "Ferreyra", "Quiroga",
+    "Ojeda", "Bustos", "Maldonado", "Villalba", "Correa",
+]
+COMPRADORES_EXTRA = 60
+VISITANTES_EXTRA = 100
+PASSWORD_CLIENTES = "Demo@1234"
+
+# Motivos de rechazo: el rechazo ocurre al validar, antes de fabricar
+MOTIVO_ILEGIBLE = "Receta ilegible en la imagen adjunta"
+MOTIVO_SIN_EJE = "Datos de receta incompletos (falta el eje del ojo izquierdo)"
+MOTIVO_VENCIDA = "Receta vencida (más de un año de antigüedad)"
+MOTIVO_GRADUACION = "Graduación no compatible con el armazón elegido"
+MOTIVOS_CON_RECETA = [MOTIVO_ILEGIBLE, MOTIVO_SIN_EJE, MOTIVO_VENCIDA, MOTIVO_GRADUACION]
+MOTIVOS_SIN_RECETA = [
+    "El cliente solicitó cancelar el pedido antes de la fabricación",
+    "Datos de contacto del cliente incorrectos",
+    "El cliente eligió otro modelo en el local",
+]
+
+TIPOS_SIN_RECETA = [
+    (Pedido.TipoLente.FILTRO_AZUL, 40),
+    (Pedido.TipoLente.DESCANSO, 25),
+    (Pedido.TipoLente.RECAMBIO, 20),
+    (Pedido.TipoLente.NEUTRO, 15),
+]
+
+DIAS_HISTORIA = 340  # por debajo de la retención de recetas (12 meses)
+VENTANAS = (0, 6, 29, DIAS_HISTORIA)  # días hacia atrás de Hoy, Semana, Mes y Todo
+CONVERSION_MIN, CONVERSION_MAX = 0.24, 0.40
+# Marcas que se prueban mucho más de lo que se compran
+MUY_PROBADAS = {"Gucci", "Prada", "Tom Ford", "Versace"}
 
 # Peso de popularidad por marca (mayor → más pedidos en el histórico)
 BRAND_WEIGHTS = {
@@ -780,6 +819,387 @@ BRAND_WEIGHTS = {
 }
 
 
+# ── Fechas ────────────────────────────────────────────────────────────────────
+
+
+def _momento(dia, hora, minuto):
+    return timezone.make_aware(datetime.datetime.combine(dia, datetime.time(hora, minuto)))
+
+
+def _dia(momento):
+    return timezone.localtime(momento).date()
+
+
+def _hoy_a_las(rng, ahora):
+    """Un momento de hoy, nunca en el futuro."""
+    medianoche = _momento(ahora.date(), 0, 0)
+    transcurrido = max(int((ahora - medianoche).total_seconds()) - 900, 0)
+    return medianoche + datetime.timedelta(seconds=rng.randint(transcurrido // 2, transcurrido))
+
+
+def _paso_en_el_local(rng, fecha, dias_posibles, ahora):
+    """
+    Momento en que pasó algo en el local (seña, entrega, rechazo) entre los
+    `dias_posibles` posteriores al pedido: nunca un domingo ni en el futuro.
+    """
+    candidatos = [
+        fecha.date() + datetime.timedelta(days=d)
+        for d in dias_posibles
+        if fecha.date() + datetime.timedelta(days=d) <= ahora.date()
+    ]
+    habiles = [d for d in candidatos if d.weekday() != 6] or candidatos
+    if timezone.localtime(ahora).hour < 10:
+        # Hoy el local todavía no abrió: solo vale un día anterior
+        habiles = [d for d in habiles if d < ahora.date() or d == fecha.date()] or habiles
+    if not habiles:
+        return None
+    dia = rng.choice(habiles)
+    if dia == fecha.date():
+        momento = fecha + datetime.timedelta(minutes=rng.randint(10, 90))
+    else:
+        momento = _momento(dia, rng.randint(9, 18), rng.randint(0, 59))
+    return min(momento, ahora)
+
+
+# ── Recetas ───────────────────────────────────────────────────────────────────
+
+
+def _cuarto(valor):
+    """Redondea a pasos de 0,25 dioptrías."""
+    return (Decimal(round(valor * 4)) / 4).quantize(Decimal("0.01"))
+
+
+def _graduacion(rng, alta=False):
+    """Graduación base de una persona: ojos parecidos y ejes casi simétricos."""
+    od = _cuarto(rng.uniform(-6.5, -4.5) if alta else rng.triangular(-4.0, 2.5, -1.5))
+    oi = od + Decimal(rng.choice([-4, -3, -2, -1, -1, 0, 0, 1, 1, 2, 3, 4])) / 4
+    cilindros = [Decimal("0.00"), Decimal("0.00")]
+    if rng.random() >= 0.45:
+        for i in range(2):
+            cilindros[i] = -_cuarto(rng.triangular(0.25, 2.0, 0.5))
+    eje_od = rng.randint(1, 180)
+    eje_oi = min(max(180 - eje_od + rng.randint(-10, 10), 1), 180)
+    return {
+        "esfera_od": od,
+        "cilindro_od": cilindros[0],
+        "eje_od": eje_od if cilindros[0] else 0,
+        "esfera_oi": _cuarto(float(oi)),
+        "cilindro_oi": cilindros[1],
+        "eje_oi": eje_oi if cilindros[1] else 0,
+        "dnp": Decimal(round(rng.triangular(58, 70, 63) * 2)) / 2,
+    }
+
+
+def _receta_para(rng, graduacion, dia_pedido, motivo):
+    """Datos de la receta de un pedido; emitida entre 1 y 11 meses antes."""
+    dias = rng.randint(400, 700) if motivo == MOTIVO_VENCIDA else rng.randint(31, 330)
+    datos = {**graduacion, "fecha_emision": dia_pedido - datetime.timedelta(days=dias)}
+    if motivo == MOTIVO_SIN_EJE:
+        datos["cilindro_oi"] = datos["cilindro_oi"] or Decimal("-0.75")
+        datos["eje_oi"] = None
+    return datos
+
+
+def _imagen_de_receta(tipo, receta):
+    """
+    Imagen adjunta a partir del ejemplo de docs/demo: borrosa para los rechazos por
+    ilegible; en el resto, con la fecha de emisión que tiene la receta cargada.
+    """
+    origen = settings.BASE_DIR / "docs" / "demo" / "receta-ejemplo.jpg"
+    if not origen.exists():
+        return None
+    imagen = Image.open(origen).convert("RGB")
+    if tipo == "ilegible":
+        imagen = imagen.filter(ImageFilter.GaussianBlur(9))
+    else:
+        dibujo = ImageDraw.Draw(imagen)
+        dibujo.rectangle((284, 248, 460, 278), fill="white")
+        dibujo.text(
+            (290, 251),
+            f"{receta.fecha_emision:%d/%m/%Y}",
+            fill=(20, 20, 20),
+            font=ImageFont.load_default(size=20),
+        )
+    salida = io.BytesIO()
+    imagen.save(salida, "JPEG", quality=85)
+    return ContentFile(salida.getvalue())
+
+
+# ── Plan de pedidos ───────────────────────────────────────────────────────────
+
+
+def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
+    """
+    120 pedidos históricos (60 % en los últimos 6 meses, hasta 3 por día, sin
+    domingos, 85 % entregados) más los recientes que necesita la demo: estados
+    activos, 2 pendientes hace más de 12 horas y pedidos de hoy y de la semana.
+    """
+    hoy = ahora.date()
+    pesos = [BRAND_WEIGHTS.get(p.marca, 4) for p in armazones]
+    # Uno de cada 8 clientes tiene una graduación alta
+    graduaciones = {c.pk: _graduacion(rng, alta=i % 8 == 0) for i, c in enumerate(compradores)}
+    graduacion_alta = [c for i, c in enumerate(compradores) if i % 8 == 0]
+    motivos_con = list(MOTIVOS_CON_RECETA)
+    motivos_sin = list(MOTIVOS_SIN_RECETA)
+
+    def elegir_items(con_receta):
+        r = rng.random()
+        cantidad_modelos = 1 if r < 0.73 else (2 if r < 0.93 else 3)
+        elegidos = dict.fromkeys(rng.choices(armazones, weights=pesos, k=cantidad_modelos))
+        # Con receta no tiene sentido llevar dos veces el mismo armazón
+        return [(p, 1 if con_receta or rng.random() >= 0.08 else 2) for p in elegidos]
+
+    def siguiente(lista):
+        lista.append(lista.pop(0))
+        return lista[-1]
+
+    def pedido(cliente, fecha, estado, con_receta, demo=False):
+        motivo = ""
+        if estado == Pedido.Estado.RECHAZADO:
+            motivo = siguiente(motivos_con if con_receta else motivos_sin)
+            if motivo == MOTIVO_GRADUACION:
+                cliente = rng.choice(graduacion_alta)
+
+        plan = {
+            "cliente": cliente,
+            "fecha": fecha,
+            "estado": estado,
+            "motivo": motivo,
+            "items": elegir_items(con_receta),
+            "tipo": Pedido.TipoLente.CON_RECETA
+            if con_receta
+            else rng.choices(*zip(*TIPOS_SIN_RECETA))[0],
+            "receta": None,
+            "imagen": "ilegible" if motivo == MOTIVO_ILEGIBLE else None,
+            "sena": None,
+            "fin": None,
+            "demo": demo,
+        }
+        if con_receta and motivo != MOTIVO_ILEGIBLE:
+            plan["receta"] = _receta_para(rng, graduaciones[cliente.pk], fecha.date(), motivo)
+
+        fabricado = estado not in (Pedido.Estado.PENDIENTE_VALIDACION, Pedido.Estado.RECHAZADO)
+        if con_receta and fabricado:
+            # El mismo día o hasta 2 después, y siempre antes de la entrega
+            plan["sena"] = _paso_en_el_local(rng, fecha, (0, 0, 0, 1, 2), ahora)
+        if estado == Pedido.Estado.ENTREGADO:
+            plan["fin"] = _paso_en_el_local(rng, fecha, range(3, 10), ahora)
+        elif estado == Pedido.Estado.RECHAZADO:
+            plan["fin"] = _paso_en_el_local(rng, fecha, (0, 1), ahora)
+        return plan
+
+    def hace(dias):
+        return _momento(hoy - datetime.timedelta(days=dias), rng.randint(9, 18), rng.randint(0, 59))
+
+    # ── Históricos ──
+    fechas, por_dia = [], Counter()
+    while len(fechas) < 120:
+        dias = rng.randint(11, 182) if rng.random() < 0.60 else rng.randint(183, DIAS_HISTORIA)
+        dia = hoy - datetime.timedelta(days=dias)
+        if dia.weekday() == 6 or por_dia[dia] >= 3:
+            continue
+        por_dia[dia] += 1
+        fechas.append(_momento(dia, rng.randint(9, 18), rng.randint(0, 59)))
+
+    pedidos = []
+    for fecha in sorted(fechas):
+        entregado = rng.random() < 0.85
+        estado = Pedido.Estado.ENTREGADO if entregado else Pedido.Estado.RECHAZADO
+        pedidos.append(pedido(rng.choice(compradores), fecha, estado, rng.random() < 0.60))
+
+    # ── Recientes ──
+    E = Pedido.Estado
+    recientes = [
+        (E.PENDIENTE_VALIDACION, 3, False),  # demorado (el otro es el de demo)
+        (E.EN_PROCESO, 1, False),
+        (E.EN_PROCESO, 5, True),
+        (E.EN_PROCESO, 6, False),
+        (E.LISTO_RETIRAR, 4, True),
+        (E.LISTO_RETIRAR, 6, False),
+        (E.RECHAZADO, 5, True),
+        (E.ENTREGADO, 7, False),
+        (E.ENTREGADO, 9, True),
+    ]
+    for estado, dias, con_receta in recientes:
+        pedidos.append(pedido(rng.choice(compradores), hace(dias), estado, con_receta))
+    # Hoy: ya validados, así no pasan a "demorados" mientras dura la demo
+    # Antes de las 10 el local no cobró ninguna seña: los de hoy van sin receta
+    apertura = _momento(hoy, 9, 0)
+    ya_abrio = ahora >= _momento(hoy, 10, 0)
+    for con_receta in (ya_abrio, False):
+        if con_receta:
+            minutos = int((ahora - apertura).total_seconds() // 60) - 15
+            fecha = apertura + datetime.timedelta(minutes=rng.randint(0, minutos))
+        else:
+            fecha = _hoy_a_las(rng, ahora)
+        pedidos.append(pedido(rng.choice(compradores), fecha, E.EN_PROCESO, con_receta))
+
+    # ── Cliente de demo ──
+    pedidos.append(pedido(cliente_demo, hace(18), E.ENTREGADO, False))
+    # "Plan B" del guion: pendiente, con receta e imagen, sin seña
+    fecha_demo = _momento(hoy - datetime.timedelta(days=2), 11, 15)
+    graduaciones[cliente_demo.pk] = {
+        "esfera_od": Decimal("-2.50"),
+        "cilindro_od": Decimal("-0.75"),
+        "eje_od": 170,
+        "esfera_oi": Decimal("-2.25"),
+        "cilindro_oi": Decimal("-0.50"),
+        "eje_oi": 175,
+        "dnp": Decimal("64.00"),
+    }
+    plan_b = pedido(cliente_demo, fecha_demo, E.PENDIENTE_VALIDACION, True, demo=True)
+    plan_b["imagen"] = "legible"
+    pedidos.append(plan_b)
+    return pedidos
+
+
+# ── Plan de pruebas virtuales ─────────────────────────────────────────────────
+
+
+def _planear_pruebas(rng, usuarios, pedidos, armazones, ahora):
+    """
+    Lista de (cliente, armazón, momento). Cada sesión es una foto sobre la que se
+    prueban de 2 a 6 modelos distintos.
+    """
+    hoy = ahora.date()
+    pesos = [
+        BRAND_WEIGHTS.get(p.marca, 4) * (4 if p.marca in MUY_PROBADAS else 1) for p in armazones
+    ]
+    por_pk = {p.pk: p for p in armazones}
+    visitantes = usuarios["visitantes"]
+    reservados, visitantes = visitantes[-4:], visitantes[:-4]  # se registran y prueban hoy
+    pruebas = []
+
+    def sesion(cliente, inicio, obligatorios=(), limite=ahora):
+        modelos = list(dict.fromkeys(obligatorios))[:6]
+        objetivo = max(len(modelos), rng.randint(2, 6))
+        while len(modelos) < objetivo:
+            candidato = rng.choices(armazones, weights=pesos)[0]
+            if candidato not in modelos:
+                modelos.append(candidato)
+        rng.shuffle(modelos)
+        momento = inicio
+        for modelo in modelos:
+            pruebas.append((cliente, modelo, min(momento, limite, ahora)))
+            momento += datetime.timedelta(seconds=rng.randint(20, 90))
+
+    def inicio_el(dia):
+        if dia == hoy:
+            return _hoy_a_las(rng, ahora)
+        return _momento(dia, rng.randint(9, 21), rng.randint(0, 59))
+
+    def antes_de(plan):
+        atras = 0 if plan["fecha"].date() == hoy else rng.choice([0, 0, 1, 2, 3, 5, 7])
+        dia = plan["fecha"].date() - datetime.timedelta(days=atras)
+        if dia == plan["fecha"].date():
+            previo = plan["fecha"] - datetime.timedelta(minutes=rng.randint(15, 120))
+            inicio = max(previo, _momento(dia, 0, 0))
+        else:
+            inicio = inicio_el(dia)
+        sesion(plan["cliente"], inicio, [p for p, _ in plan["items"]], limite=plan["fecha"])
+
+    # Compradores: dos de cada tres usan el probador, y lo hacen antes de parte de
+    # sus pedidos
+    usan = {c.pk for i, c in enumerate(usuarios["compradores"]) if i % 3 != 2}
+    for plan in pedidos:
+        de_hoy = plan["fecha"].date() == hoy
+        if de_hoy or (not plan["demo"] and plan["cliente"].pk in usan and rng.random() < 0.65):
+            antes_de(plan)
+
+    # Visitantes: prueban y no compran
+    for visitante in visitantes:
+        for _ in range(rng.choice([1, 1, 2])):
+            if rng.random() < 0.60:
+                dias = rng.randint(1, 182)
+            else:
+                dias = rng.randint(183, DIAS_HISTORIA)
+            sesion(visitante, inicio_el(hoy - datetime.timedelta(days=dias)))
+    for visitante in reservados:
+        sesion(visitante, _hoy_a_las(rng, ahora))
+
+    # ── Ajustes por período, del más corto al más largo ──
+    # Cada uno solo agrega sesiones en los días que no son del período anterior.
+    validos = [p for p in pedidos if p["estado"] != Pedido.Estado.RECHAZADO]
+    primero = 0
+    for ventana in VENTANAS:
+        desde = hoy - datetime.timedelta(days=ventana)
+
+        def dia_propio():
+            return hoy - datetime.timedelta(days=rng.randint(primero, ventana))
+
+        def usuarios_con_prueba():
+            return {c.pk: c for c, _, momento in pruebas if _dia(momento) >= desde}
+
+        # 1) Cada modelo vendido tiene más pruebas que unidades vendidas
+        vendidas = Counter()
+        for plan in validos:
+            if plan["fecha"].date() >= desde:
+                for producto, cantidad in plan["items"]:
+                    vendidas[producto.pk] += cantidad
+        probadas = Counter(p.pk for _, p, momento in pruebas if _dia(momento) >= desde)
+        faltan = {
+            pk: unidades - probadas[pk] + rng.randint(1, 3)
+            for pk, unidades in vendidas.items()
+            if unidades >= probadas[pk]
+        }
+        while faltan:
+            # Con usuarios que ya probaron en el período: no altera la conversión
+            con_prueba = usuarios_con_prueba()
+            cliente = con_prueba[rng.choice(sorted(con_prueba))]
+            grupo = sorted(faltan)[:4]
+            sesion(cliente, inicio_el(dia_propio()), [por_pk[pk] for pk in grupo])
+            for pk in grupo:
+                faltan[pk] -= 1
+                if not faltan[pk]:
+                    del faltan[pk]
+
+        # 2) Conversión VTO creíble
+        compraron = {p["cliente"].pk: p for p in validos if p["fecha"].date() >= desde}
+        con_prueba = set(usuarios_con_prueba())
+        libres = [v for v in visitantes if v.pk not in con_prueba]
+        while len(con_prueba & compraron.keys()) > CONVERSION_MAX * len(con_prueba) and libres:
+            visitante = libres.pop(rng.randrange(len(libres)))
+            sesion(visitante, inicio_el(dia_propio()))
+            con_prueba.add(visitante.pk)
+        sin_prueba = sorted(compraron.keys() - con_prueba)
+        while len(con_prueba & compraron.keys()) < CONVERSION_MIN * len(con_prueba) and sin_prueba:
+            pk = sin_prueba.pop()
+            antes_de(compraron[pk])
+            con_prueba.add(pk)
+
+        primero = ventana + 1
+    return pruebas
+
+
+# ── Fechas de alta ────────────────────────────────────────────────────────────
+
+
+def _fechar_altas(rng, usuarios, pedidos, pruebas, ahora):
+    """Cada cliente se registra antes de su primera actividad."""
+    primera = {}
+    for cliente, momento in [(p["cliente"], p["fecha"]) for p in pedidos] + [
+        (c, momento) for c, _, momento in pruebas
+    ]:
+        primera[cliente.pk] = min(momento, primera.get(cliente.pk, momento))
+
+    for cliente in [*usuarios["compradores"], *usuarios["visitantes"]]:
+        inicio = primera.get(cliente.pk)
+        if inicio is None:
+            alta = ahora - datetime.timedelta(days=rng.randint(30, DIAS_HISTORIA))
+        elif inicio.date() == ahora.date() or rng.random() < 0.6:
+            alta = inicio - datetime.timedelta(minutes=rng.randint(3, 40))
+            if inicio.date() == ahora.date():
+                alta = max(alta, _momento(ahora.date(), 0, 0))
+        else:
+            alta = inicio - datetime.timedelta(days=rng.randint(1, 12))
+        User.objects.filter(pk=cliente.pk).update(date_joined=alta)
+
+    # El cliente de demo es un alta reciente
+    cliente = usuarios["cliente"]
+    alta = min(primera[cliente.pk], ahora) - datetime.timedelta(days=5)
+    User.objects.filter(pk=cliente.pk).update(date_joined=alta)
+
+
 class Command(BaseCommand):
     help = "Carga datos de ejemplo para el demo. Idempotente."
 
@@ -792,7 +1212,7 @@ class Command(BaseCommand):
 
     @transaction.atomic  # un seed a medias no debe contar como "base ya sembrada"
     def handle(self, *args, **options):
-        """Orquesta los cuatro pasos del seed en orden de dependencias."""
+        """Orquesta los pasos del seed en orden de dependencias."""
         if options["solo_si_vacio"] and Producto.objects.exists():
             self.stdout.write("La base ya tiene datos: se conservan, no se vuelve a sembrar.")
             return
@@ -801,8 +1221,7 @@ class Command(BaseCommand):
 
         usuarios = self._seed_usuarios()
         categorias, productos = self._seed_catalogo()
-        self._seed_pedidos(usuarios["clientes_pedidos"], productos, usuarios["cliente"])
-        self._seed_eventos_vto(usuarios["clientes_vto"])
+        self._seed_actividad(usuarios)
 
         self.stdout.write(self.style.SUCCESS("\n✓ Seed completado"))
         self._print_credentials()
@@ -813,14 +1232,10 @@ class Command(BaseCommand):
         """
         Crea los usuarios de demo con contraseñas conocidas.
 
-        Devuelve un dict con:
-          - result["gerencia"], result["ventas"], result["cliente"]: usuarios principales.
-          - result["clientes_pedidos"]: lista de todos los clientes que hacen pedidos.
-          - result["clientes_vto"]: lista de todos los clientes que usan el VTO
-            (incluye pedidos + VTO-solo, para que la tasa de conversión sea < 100 %).
-
-        CLIENTES_VTO_SOLO existe para que el dashboard muestre una tasa de conversión
-        realista: no todos los que prueban el VTO terminan comprando.
+        Devuelve un dict con "gerencia", "ventas", "cliente" (los principales),
+        "compradores" (clientes con pedidos, sin contar al de demo) y "visitantes"
+        (solo usan el probador). La fecha de alta se asigna al final, cuando se
+        conoce la primera actividad de cada uno.
         """
         self.stdout.write("  → Usuarios...", ending="")
         result = {}
@@ -845,32 +1260,43 @@ class Command(BaseCommand):
                 created_count += 1
             result[data["rol"]] = user
 
-        # Clientes demo adicionales (pedidos) + clientes VTO-solo
-        for data in CLIENTES_DEMO + CLIENTES_VTO_SOLO:
-            user, created = User.objects.get_or_create(
-                email=data["email"],
-                defaults={
-                    "username": data["username"],
-                    "first_name": data["first_name"],
-                    "last_name": data["last_name"],
-                    "rol": "cliente",
-                    "is_staff": False,
-                    "is_superuser": False,
-                },
-            )
-            if created:
-                user.set_password("Demo@1234")
-                user.save()
-                created_count += 1
+        # Un solo hash para todos los clientes: calcular uno por cada uno tarda
+        clave = make_password(PASSWORD_CLIENTES)
+        rng = random.Random(7)
+        nombres = [(n, a) for n in NOMBRES for a in APELLIDOS]
+        rng.shuffle(nombres)
 
-        emails_pedidos = {"cliente@optica.demo"} | {u["email"] for u in CLIENTES_DEMO}
-        emails_vto_solo = {u["email"] for u in CLIENTES_VTO_SOLO}
-        result["clientes_pedidos"] = list(User.objects.filter(email__in=emails_pedidos))
-        result["clientes_vto"] = list(
-            User.objects.filter(email__in=emails_pedidos | emails_vto_solo)
-        )
+        def generados(cantidad):
+            datos = []
+            for _ in range(cantidad):
+                nombre, apellido = nombres.pop()
+                usuario = f"{nombre}.{apellido}".lower().translate(str.maketrans("áéíóúñ", "aeioun"))
+                datos.append(
+                    {
+                        "email": f"{usuario}@demo.com",
+                        "username": usuario,
+                        "first_name": nombre,
+                        "last_name": apellido,
+                    }
+                )
+            return datos
 
-        total = len(USUARIOS) + len(CLIENTES_DEMO) + len(CLIENTES_VTO_SOLO)
+        def crear(lista):
+            nonlocal created_count
+            usuarios = []
+            for data in lista:
+                user, created = User.objects.get_or_create(
+                    email=data["email"],
+                    defaults={**data, "rol": "cliente", "password": clave},
+                )
+                created_count += created
+                usuarios.append(user)
+            return usuarios
+
+        result["compradores"] = crear(CLIENTES_DEMO + generados(COMPRADORES_EXTRA))
+        result["visitantes"] = crear(CLIENTES_VTO_SOLO + generados(VISITANTES_EXTRA))
+
+        total = len(USUARIOS) + len(result["compradores"]) + len(result["visitantes"])
         self.stdout.write(
             self.style.SUCCESS(f" {created_count} nuevos, {total - created_count} ya existían")
         )
@@ -974,306 +1400,93 @@ class Command(BaseCommand):
         )
         return categorias, productos
 
-    # ── Pedidos + Recetas ─────────────────────────────────────────────────────
+    # ── Actividad: pedidos, pruebas virtuales y altas ────────────────────────
 
-    def _seed_pedidos(self, todos_clientes, productos, cliente_demo):
-        """
-        Genera el histórico de pedidos y los 8 pedidos activos para el panel operativo.
-
-        Bloque A — 120 pedidos históricos (últimos 12 meses):
-          - 60 % en los últimos 6 meses para simular crecimiento reciente.
-          - Máximo 3 pedidos por día para evitar picos artificiales en el gráfico.
-          - Sin domingos (la óptica no opera ese día).
-          - 60 % con receta, el resto de armazón solo; 85 % terminan ENTREGADO.
-          - Semilla RNG fija (42) para reproducibilidad entre corridas de seed.
-
-        Bloque B — 7 pedidos activos recientes, uno por cada combinación relevante
-          de estado × con/sin receta, para que el panel operativo muestre acciones
-          en todos los estados posibles durante la demo.
-
-        Bloque B2 — 1 pedido de demo dedicado (cliente@optica.demo): pendiente de
-          validación, CON_RECETA, con datos OD/OI + imagen de receta + consentimiento,
-          y sin seña pagada. Es el "plan B" del guión de demo: si no da el tiempo de
-          crear el pedido en vivo, este ya existe para mostrar la validación de Ventas.
-
-        Bloques C y D — Backfill de coherencia:
-          C: asigna tipo_lente según si el pedido tiene receta o no.
-          D: marca sena_pagada=True para los pedidos con receta ya en fabricación
-             o entregados (simula que la seña fue cobrada antes de enviar a laboratorio).
-        """
-        self.stdout.write("  → Pedidos históricos y activos...", ending="")
-
-        # Idempotencia: borrar y recrear todos los pedidos/recetas de clientes demo.
-        # Primero se borran los archivos de receta_imagen (el delete() de Pedido no
-        # toca el storage) para no acumular copias huérfanas de receta-ejemplo.jpg
-        # en corridas repetidas del seed.
-        for pedido in Pedido.objects.filter(usuario__in=todos_clientes).exclude(receta_imagen=""):
-            pedido.receta_imagen.delete(save=False)
-        Receta.objects.filter(usuario__in=todos_clientes).delete()
-        Pedido.objects.filter(usuario__in=todos_clientes).delete()
-
-        rng = random.Random(42)
-        today = timezone.now().date()
-
-        # Armazones activos con pesos por popularidad de marca
+    def _seed_actividad(self, usuarios):
         armazones = list(
-            Producto.objects.filter(activo=True, categoria__nombre="Armazones").select_related(
-                "categoria"
+            Producto.objects.filter(activo=True, categoria__nombre="Armazones").order_by(
+                "marca", "nombre"
             )
         )
         if not armazones:
-            self.stdout.write(self.style.WARNING(" sin armazones, se omiten"))
+            self.stdout.write(self.style.WARNING("  → sin armazones, no se generan pedidos"))
             return
 
-        pesos = [BRAND_WEIGHTS.get(p.marca, 4) for p in armazones]
+        ahora = timezone.localtime()
+        pedidos = _planear_pedidos(
+            random.Random(42), usuarios["compradores"], usuarios["cliente"], armazones, ahora
+        )
+        self._crear_pedidos(usuarios, pedidos)
 
-        # Valores válidos para prescripciones ópticas
-        esferas = [Decimal("0.25") * i for i in range(-32, 17)]  # -8.00..+4.00
-        cilindros = [Decimal("0.25") * i for i in range(-16, 1)]  # -4.00..0.00
-        dnps = [Decimal("0.5") * i for i in range(116, 141)]  # 58.0..70.0
+        pruebas = _planear_pruebas(random.Random(77), usuarios, pedidos, armazones, ahora)
+        self._crear_pruebas(usuarios, pruebas)
 
-        def pick_items():
-            r = rng.random()
-            n = 1 if r < 0.73 else (2 if r < 0.93 else 3)
-            picked, seen = [], set()
-            for p in rng.choices(armazones, weights=pesos, k=n):
-                if p.pk not in seen:
-                    seen.add(p.pk)
-                    picked.append((p, 2 if rng.random() < 0.08 else 1))
-            return picked or [(rng.choice(armazones), 1)]
+        _fechar_altas(random.Random(11), usuarios, pedidos, pruebas, ahora)
 
-        def make_receta(cliente, ref_date):
-            fecha_em = ref_date - datetime.timedelta(days=rng.randint(30, 365))
-            return Receta.objects.create(
-                usuario=cliente,
-                esfera_od=rng.choice(esferas),
-                cilindro_od=rng.choice(cilindros),
-                eje_od=rng.randint(0, 180),
-                esfera_oi=rng.choice(esferas),
-                cilindro_oi=rng.choice(cilindros),
-                eje_oi=rng.randint(0, 180),
-                dnp=rng.choice(dnps),
-                fecha_emision=fecha_em,
-            )
+    def _crear_pedidos(self, usuarios, pedidos):
+        self.stdout.write("  → Pedidos históricos y recientes...", ending="")
+        clientes = [usuarios["cliente"], *usuarios["compradores"], *usuarios["visitantes"]]
 
-        def create_pedido(cliente, dt, items, estado, motivo="", receta=None):
-            total = sum(p.precio * qty for p, qty in items)
+        # Idempotencia: borrar y recrear. Los archivos de receta_imagen se borran
+        # antes (el delete() de Pedido no toca el storage).
+        for pedido in Pedido.objects.filter(usuario__in=clientes).exclude(receta_imagen=""):
+            pedido.receta_imagen.delete(save=False)
+        Receta.objects.filter(usuario__in=clientes).delete()
+        Pedido.objects.filter(usuario__in=clientes).delete()
+
+        # En orden cronológico: el número de pedido crece con la fecha
+        for plan in sorted(pedidos, key=lambda p: p["fecha"]):
+            receta = None
+            if plan["receta"]:
+                receta = Receta.objects.create(usuario=plan["cliente"], **plan["receta"])
+            con_receta = plan["tipo"] == Pedido.TipoLente.CON_RECETA
             pedido = Pedido.objects.create(
-                usuario=cliente,
-                total=total,
-                estado=estado,
+                usuario=plan["cliente"],
+                fecha=plan["fecha"],
+                total=sum(prod.precio * cantidad for prod, cantidad in plan["items"]),
+                estado=plan["estado"],
+                tipo_lente=plan["tipo"],
                 receta=receta,
-                motivo_rechazo=motivo,
+                # Sin consentimiento no hay receta: se otorga al confirmar el pedido
+                consentimiento_receta_en=plan["fecha"] if con_receta else None,
+                motivo_rechazo=plan["motivo"],
+                sena_pagada=plan["sena"] is not None,
+                sena_pagada_en=plan["sena"],
+                finalizado_en=plan["fin"],
             )
-            Pedido.objects.filter(pk=pedido.pk).update(fecha=dt)
-            for prod, qty in items:
-                DetallePedido.objects.create(
-                    pedido=pedido,
-                    producto=prod,
-                    cantidad=qty,
-                    precio_unitario=prod.precio,
+            # `fecha` es auto_now_add: se corrige después de crear
+            Pedido.objects.filter(pk=pedido.pk).update(fecha=plan["fecha"])
+            DetallePedido.objects.bulk_create(
+                DetallePedido(
+                    pedido=pedido, producto=prod, cantidad=cantidad, precio_unitario=prod.precio
                 )
-
-        # ── A) ~120 pedidos históricos (últimos 12 meses) ─────────────────────
-        # 60 % de fechas en los últimos 6 meses (mayor densidad reciente)
-        hist_dates = []
-        date_counts: dict = {}
-        while len(hist_dates) < 120:
-            days_back = rng.randint(2, 182) if rng.random() < 0.60 else rng.randint(183, 364)
-            d = today - datetime.timedelta(days=days_back)
-            if d.weekday() == 6:  # sin domingos
-                continue
-            n = date_counts.get(d, 0)
-            if n >= 3:
-                continue
-            date_counts[d] = n + 1
-            hist_dates.append(d)
-        hist_dates.sort()
-
-        for d in hist_dates:
-            cliente = rng.choice(todos_clientes)
-            hour = rng.randint(9, 18)
-            minute = rng.randint(0, 59)
-            dt = timezone.make_aware(datetime.datetime(d.year, d.month, d.day, hour, minute))
-            items = pick_items()
-            estado = Pedido.Estado.ENTREGADO if rng.random() < 0.85 else Pedido.Estado.RECHAZADO
-            motivo = "" if estado == Pedido.Estado.ENTREGADO else rng.choice(MOTIVOS_RECHAZO)
-            receta = make_receta(cliente, d) if rng.random() < 0.60 else None
-            create_pedido(cliente, dt, items, estado, motivo, receta)
-
-        # ── B) 7 pedidos activos recientes (últimos 10 días) ──────────────────
-        activos = [
-            (Pedido.Estado.PENDIENTE_VALIDACION, 3, False),
-            (Pedido.Estado.EN_PROCESO, 5, True),
-            (Pedido.Estado.EN_PROCESO, 6, False),
-            (Pedido.Estado.LISTO_RETIRAR, 2, True),
-            (Pedido.Estado.LISTO_RETIRAR, 4, False),
-            (Pedido.Estado.ENTREGADO, 7, False),
-            (Pedido.Estado.ENTREGADO, 9, True),
-        ]
-        for estado, days_ago, con_receta in activos:
-            d = today - datetime.timedelta(days=days_ago)
-            dt = timezone.make_aware(
-                datetime.datetime(d.year, d.month, d.day, rng.randint(9, 18), rng.randint(0, 59))
+                for prod, cantidad in plan["items"]
             )
-            cliente = rng.choice(todos_clientes)
-            items = pick_items()
-            receta = make_receta(cliente, d) if con_receta else None
-            create_pedido(cliente, dt, items, estado, receta=receta)
+            if plan["imagen"]:
+                contenido = _imagen_de_receta(plan["imagen"], receta)
+                if contenido:
+                    pedido.receta_imagen.save("receta-ejemplo.jpg", contenido, save=False)
+                    pedido.save(update_fields=["receta_imagen"])
 
-        # ── B2) Pedido de demo dedicado — ver docstring del método ────────────
-        d_demo = today - datetime.timedelta(days=2)
-        dt_demo = timezone.make_aware(datetime.datetime(d_demo.year, d_demo.month, d_demo.day, 11, 15))
-        receta_demo = Receta.objects.create(
-            usuario=cliente_demo,
-            esfera_od=Decimal("-2.50"),
-            cilindro_od=Decimal("-0.75"),
-            eje_od=170,
-            esfera_oi=Decimal("-2.25"),
-            cilindro_oi=Decimal("-0.50"),
-            eje_oi=175,
-            dnp=Decimal("64.00"),
-            fecha_emision=datetime.date(2026, 1, 15),
-        )
-        items_demo = pick_items()
-        create_pedido(
-            cliente_demo, dt_demo, items_demo, Pedido.Estado.PENDIENTE_VALIDACION, receta=receta_demo
-        )
-        pedido_demo = Pedido.objects.filter(usuario=cliente_demo, receta=receta_demo).first()
+        self.stdout.write(self.style.SUCCESS(f" {len(pedidos)}"))
 
-        receta_img_path = settings.BASE_DIR / "docs" / "demo" / "receta-ejemplo.jpg"
-        if pedido_demo and receta_img_path.exists():
-            with open(receta_img_path, "rb") as fh:
-                pedido_demo.receta_imagen.save("receta-ejemplo.jpg", File(fh), save=False)
-            pedido_demo.save(update_fields=["receta_imagen"])
-
-        total_creados = len(hist_dates) + len(activos) + 1
-        self.stdout.write(
-            self.style.SUCCESS(
-                f" {total_creados} ({len(hist_dates)} históricos + {len(activos)} activos"
-                " + 1 demo dedicado)"
-            )
-        )
-
-        # ── C) Backfill tipo_lente ────────────────────────────────────────────
-        # Los pedidos con receta son CON_RECETA y, al igual que en el checkout real,
-        # requieren consentimiento: se registra con la misma fecha que el pedido
-        # (coherencia del seed: no puede haber receta sin consentimiento otorgado).
-        Pedido.objects.filter(usuario__in=todos_clientes, receta__isnull=False).update(
-            tipo_lente=Pedido.TipoLente.CON_RECETA,
-            consentimiento_receta_en=F("fecha"),
-        )
-
-        sin_receta_ids = list(
-            Pedido.objects.filter(usuario__in=todos_clientes, receta__isnull=True)
-            .order_by()
-            .values_list("pk", flat=True)
-        )
-        tipos_dist = [
-            (Pedido.TipoLente.FILTRO_AZUL, 0.40),
-            (Pedido.TipoLente.DESCANSO, 0.25),
-            (Pedido.TipoLente.RECAMBIO, 0.20),
-            (Pedido.TipoLente.NEUTRO, 0.15),
-        ]
-        rng_tl = random.Random(43)
-        rng_tl.shuffle(sin_receta_ids)
-        n_sr = len(sin_receta_ids)
-        offset_tl = 0
-        for tipo, frac in tipos_dist[:-1]:
-            chunk_size = round(n_sr * frac)
-            chunk = sin_receta_ids[offset_tl : offset_tl + chunk_size]
-            if chunk:
-                Pedido.objects.filter(pk__in=chunk).update(tipo_lente=tipo)
-            offset_tl += chunk_size
-        resto_tl = sin_receta_ids[offset_tl:]
-        if resto_tl:
-            Pedido.objects.filter(pk__in=resto_tl).update(tipo_lente=tipos_dist[-1][0])
-
-        # ── D) Backfill sena_pagada ───────────────────────────────────────────
-        # Pedidos con receta ya en fabricación/entregados → seña pagada
-        estados_fabricados = [
-            Pedido.Estado.EN_PROCESO,
-            Pedido.Estado.LISTO_RETIRAR,
-            Pedido.Estado.ENTREGADO,
-        ]
-        Pedido.objects.filter(
-            usuario__in=todos_clientes,
-            tipo_lente=Pedido.TipoLente.CON_RECETA,
-            estado__in=estados_fabricados,
-        ).update(sena_pagada=True, sena_pagada_en=timezone.now())
-        # Pedidos con receta pendientes → sena_pagada=False (por defecto)
-        # Esto permite demostrar el flujo "Registrar seña → Validar" en la defensa.
-
-        # ── E) Backfill finalizado_en ─────────────────────────────────────────
-        # Referencia para la retención de recetas (comando purgar_recetas): en el
-        # seed, un pedido ENTREGADO/RECHAZADO queda en ese estado final el mismo día
-        # en que se creó (no hay transición intermedia simulada), así que
-        # finalizado_en = fecha.
-        Pedido.objects.filter(
-            usuario__in=todos_clientes,
-            estado__in=[Pedido.Estado.ENTREGADO, Pedido.Estado.RECHAZADO],
-        ).update(finalizado_en=F("fecha"))
-
-    # ── Eventos VTO ──────────────────────────────────────────────────────────
-
-    def _seed_eventos_vto(self, vto_clientes):
-        """
-        Genera 300 eventos de prueba virtual para las métricas del dashboard (HU-13).
-
-        Los armazones se seleccionan con pesos por popularidad de marca (BRAND_WEIGHTS),
-        y los de marcas premium (Ray-Ban, Oakley, Gucci, Tom Ford) tienen el doble de
-        peso en el VTO porque son los que se prueban más aunque no siempre se compran.
-
-        Los timestamps se asignan con bulk_update después del bulk_create porque
-        auto_now_add impide pasar el campo en la creación.  Se usa una semilla fija (77)
-        para que el gráfico de pruebas VTO sea reproducible entre corridas.
-        """
+    def _crear_pruebas(self, usuarios, pruebas):
         from apps.vto.models import EventoVTO
 
-        self.stdout.write("  → Eventos VTO...", ending="")
+        self.stdout.write("  → Pruebas virtuales...", ending="")
+        clientes = [usuarios["cliente"], *usuarios["compradores"], *usuarios["visitantes"]]
+        EventoVTO.objects.filter(usuario__in=clientes).delete()
 
-        # Idempotencia: borra y recrea
-        EventoVTO.objects.filter(usuario__in=vto_clientes).delete()
-
-        rng = random.Random(77)
-        today = timezone.now().date()
-
-        armazones = list(
-            Producto.objects.filter(activo=True, categoria__nombre="Armazones").select_related(
-                "categoria"
-            )
+        pruebas = sorted(pruebas, key=lambda e: e[2])
+        eventos = EventoVTO.objects.bulk_create(
+            [EventoVTO(usuario=cliente, producto=producto) for cliente, producto, _ in pruebas]
         )
-        if not armazones:
-            self.stdout.write(self.style.WARNING(" sin armazones"))
-            return
+        # auto_now_add pone la fecha actual: se corrige con bulk_update
+        for evento, (_, _, momento) in zip(eventos, pruebas):
+            evento.timestamp = momento
+        EventoVTO.objects.bulk_update(eventos, ["timestamp"], batch_size=500)
 
-        _VTO_BOOST = {"Ray-Ban", "Oakley", "Gucci", "Tom Ford"}
-        pesos_vto = [
-            BRAND_WEIGHTS.get(p.marca, 4) * (2 if p.marca in _VTO_BOOST else 1) for p in armazones
-        ]
-
-        # Pre-generar specs (usuario, producto, datetime)
-        specs = []
-        for _ in range(300):
-            cliente = rng.choice(vto_clientes)
-            prod = rng.choices(armazones, weights=pesos_vto, k=1)[0]
-            days_back = rng.randint(1, 182) if rng.random() < 0.62 else rng.randint(183, 364)
-            d = today - datetime.timedelta(days=days_back)
-            dt = timezone.make_aware(
-                datetime.datetime(d.year, d.month, d.day, rng.randint(9, 22), rng.randint(0, 59))
-            )
-            specs.append((cliente, prod, dt))
-
-        # Bulk create (auto_now_add pone timestamp actual — lo sobreescribimos)
-        events = EventoVTO.objects.bulk_create(
-            [EventoVTO(usuario=c, producto=p) for c, p, _ in specs]
-        )
-        # Override timestamps con bulk_update (saltea auto_now_add)
-        for ev, (_, _, dt) in zip(events, specs):
-            ev.timestamp = dt
-        EventoVTO.objects.bulk_update(events, ["timestamp"])
-
-        self.stdout.write(self.style.SUCCESS(f" {len(events)} eventos"))
+        self.stdout.write(self.style.SUCCESS(f" {len(eventos)}"))
 
     # ── Resumen de credenciales ───────────────────────────────────────────────
 
