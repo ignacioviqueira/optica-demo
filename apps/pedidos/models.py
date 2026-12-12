@@ -153,6 +153,8 @@ class Pedido(models.Model):
     # Es la referencia para la política de retención de recetas (purgar_recetas):
     # se cuenta "desde la entrega", no desde la fecha de creación del pedido.
     finalizado_en = models.DateTimeField(null=True, blank=True)
+    # Lo marca la purga: distingue una receta anonimizada de una que nunca se adjuntó
+    receta_anonimizada_en = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Pedido"

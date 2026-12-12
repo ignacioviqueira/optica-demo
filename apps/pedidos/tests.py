@@ -1155,6 +1155,36 @@ class PurgarRecetasCommandTest(TestCase):
         # El pedido (historial de venta) se conserva.
         self.assertTrue(Pedido.objects.filter(pk=pedido.pk, estado=Pedido.Estado.ENTREGADO).exists())
 
+    def test_un_pedido_purgado_avisa_que_la_receta_se_anonimizo(self):
+        hace_13_meses = timezone.now() - datetime.timedelta(days=30 * 13)
+        pedido = self._make_pedido(Pedido.Estado.ENTREGADO, hace_13_meses)
+        sin_receta = self._make_pedido(Pedido.Estado.ENTREGADO, hace_13_meses, con_receta=False)
+        Pedido.objects.filter(pk=sin_receta.pk).update(tipo_lente=Pedido.TipoLente.CON_RECETA)
+        call_command("purgar_recetas")
+        aviso = "Receta anonimizada por política de retención"
+        detalle = lambda p: reverse("pedidos:pedido_detalle", args=[p.pk])
+        comprobante = lambda p: reverse("pedidos:comprobante", args=[p.pk])
+
+        self.client.force_login(self.cliente)
+        respuesta = self.client.get(comprobante(pedido))
+        self.assertContains(respuesta, aviso)
+        self.assertNotContains(respuesta, "Receta no adjuntada")
+        # El que nunca tuvo receta sigue diciendo que no se adjuntó
+        respuesta = self.client.get(comprobante(sin_receta))
+        self.assertContains(respuesta, "Receta no adjuntada")
+        self.assertNotContains(respuesta, aviso)
+
+        self.client.force_login(make_user("purga_ger@test.com", "gerencia"))
+        respuesta = self.client.get(detalle(pedido))
+        self.assertContains(respuesta, aviso)
+        self.assertNotContains(respuesta, "no adjuntó")
+        self.assertContains(self.client.get(detalle(sin_receta)), "no adjuntó datos ni imagen")
+        respuesta = self.client.get(
+            reverse("pedidos:orden_trabajo_pdf", args=[pedido.pk]), follow=True
+        )
+        self.assertContains(respuesta, aviso)
+        self.assertNotContains(respuesta, "faltan datos")
+
     def test_de_la_fecha_de_emision_queda_solo_el_anio(self):
         hace_13_meses = timezone.now() - datetime.timedelta(days=30 * 13)
         pedido = self._make_pedido(Pedido.Estado.ENTREGADO, hace_13_meses)

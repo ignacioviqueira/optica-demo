@@ -183,6 +183,10 @@
             ✓ Imagen de receta adjunta al pedido.
             <a href="{% url 'pedidos:receta_imagen' pedido.pk %}" target="_blank">Ver imagen</a>
           </div>
+          {% elif pedido.receta_anonimizada_en %}
+          <div class="alert alert-light border py-2 mt-2 small text-muted">
+            Receta anonimizada por política de retención.
+          </div>
           {% else %}
           <div class="alert alert-warning py-2 mt-2 small">
             Receta no adjuntada — presentala al retirar el pedido.

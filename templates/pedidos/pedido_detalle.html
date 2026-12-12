@@ -158,7 +158,11 @@
     {% endif %}
 
     <!-- Nota de receta según tipo_lente -->
-    {% if pedido.tipo_lente == "con_receta" and not pedido.receta and not pedido.receta_imagen %}
+    {% if pedido.receta_anonimizada_en %}
+    <div class="alert alert-secondary">
+      <small>Receta anonimizada por política de retención.</small>
+    </div>
+    {% elif pedido.tipo_lente == "con_receta" and not pedido.receta and not pedido.receta_imagen %}
     <div class="alert alert-warning">
       <small>El cliente seleccionó "Con receta" pero no adjuntó datos ni imagen.</small>
     </div>

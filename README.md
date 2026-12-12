@@ -364,7 +364,8 @@ indiquen de qué pedido salió cada una.
 
 Límite conocido: como los valores de graduación se conservan exactos, si el mismo cliente tiene
 otra receta vigente con esos mismos valores, quien tenga acceso a la base podría relacionarlas. El `Pedido` y sus `DetallePedido` **se
-conservan** como historial de venta.
+conservan** como historial de venta. En las pantallas del pedido se avisa "Receta anonimizada por política
+de retención".
 
 **Ejecución automática.** El flujo `purga-recetas` de n8n
 (`n8n/workflows/PurgaRecetas4Kd9.json`) corre todos los días a las 03:00 y llama a
@@ -400,7 +401,7 @@ docker compose run --rm web python manage.py test
 ```
 
 ```
-Ran 503 tests — OK (0 failures, 0 errors; ~5 min)
+Ran 504 tests — OK (0 failures, 0 errors; ~5 min)
 ```
 
 | Módulo | Qué se prueba |

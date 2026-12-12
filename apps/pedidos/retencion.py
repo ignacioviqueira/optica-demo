@@ -88,7 +88,8 @@ def purgar_recetas_vencidas():
                 pedido.receta_imagen.delete(save=False)
             receta = pedido.receta
             pedido.receta = None
-            pedido.save(update_fields=["receta", "receta_imagen"])
+            pedido.receta_anonimizada_en = timezone.now()
+            pedido.save(update_fields=["receta", "receta_imagen", "receta_anonimizada_en"])
             # Si otro pedido todavía no vencido usa la receta, se anonimiza más adelante
             if receta is not None and not receta.pedidos.exists():
                 _guardar_anonima(
