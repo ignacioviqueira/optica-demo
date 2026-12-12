@@ -83,6 +83,8 @@ class RegistrarEventoVTOView(APIView):
     Registra una prueba virtual: el armazón quedó superpuesto sobre una foto con
     rostro detectado (HU-13). El navegador envía una sola por producto y por foto.
     Body JSON: { "producto_id": <int> }
+    400 si producto_id falta o no es un número; 404 si no hay un armazón activo y
+    con imagen para prueba virtual con ese id (no entran en las métricas).
 
     La foto del usuario nunca llega a esta vista: la detección facial y el
     overlay corren enteramente en el navegador (OpenCV.js/WASM). Solo se lee
@@ -98,18 +100,25 @@ class RegistrarEventoVTOView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        producto_id = request.data.get("producto_id")
-        if not producto_id:
+        # El body puede ser cualquier JSON válido, no necesariamente un objeto
+        datos = request.data if hasattr(request.data, "get") else {}
+        producto_id = str(datos.get("producto_id", ""))
+        if not producto_id.isdecimal():
             return Response(
-                {"error": "producto_id requerido"},
+                {"error": "producto_id es obligatorio y debe ser un número"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        try:
-            producto = Producto.objects.get(pk=producto_id, activo=True)
-        except Producto.DoesNotExist:
+        producto = None
+        if len(producto_id) <= 18:  # más largo no entra en la columna id
+            producto = (
+                Producto.objects.filter(
+                    pk=producto_id, activo=True, categoria__nombre="Armazones"
+                ).first()
+            )
+        if producto is None or not producto.imagen_vto_url:
             return Response(
-                {"error": "Producto no encontrado"},
+                {"error": "No hay un modelo con prueba virtual para ese producto_id"},
                 status=status.HTTP_404_NOT_FOUND,
             )
 

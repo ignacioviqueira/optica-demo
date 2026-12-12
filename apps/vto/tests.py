@@ -157,6 +157,8 @@ class EventoVTOAPITest(TestCase):
         self.cliente = make_user("cliente_vto@test.com", "cliente")
         self.ventas = make_user("ventas_vto@test.com", "ventas")
         self.prod = make_producto(self.cat)
+        self.prod.imagen_vto = "vto/frames/prueba.png"
+        self.prod.save()
         self.client = Client()
 
     def _post(self, user, data):
@@ -184,6 +186,30 @@ class EventoVTOAPITest(TestCase):
     def test_sin_producto_id_devuelve_400(self):
         r = self._post(self.cliente, {})
         self.assertEqual(r.status_code, 400)
+
+    def test_producto_id_no_numerico_devuelve_400_con_mensaje(self):
+        cuerpos = [{"producto_id": v} for v in ("abc", "", None, -1, 1.5, True, [1], {"a": 1})]
+        for cuerpo in [*cuerpos, "[1, 2]", "7"]:
+            with self.subTest(cuerpo=cuerpo):
+                r = self._post(self.cliente, cuerpo)
+                self.assertEqual(r.status_code, 400)
+                self.assertIn("debe ser un número", r.json()["error"])
+        self.assertFalse(EventoVTO.objects.exists())
+
+    def test_sin_modelo_para_probar_devuelve_404_y_no_registra(self):
+        sin_imagen = make_producto(self.cat, nombre="Sin PNG")
+        otra = make_producto(Categoria.objects.create(nombre="Cristales"), nombre="Cristal")
+        Producto.objects.filter(pk=otra.pk).update(imagen_vto="vto/frames/prueba.png")
+        for pid in (sin_imagen.pk, otra.pk, 0, "9" * 5000):
+            with self.subTest(pid=str(pid)[:20]):
+                r = self._post(self.cliente, {"producto_id": pid})
+                self.assertEqual(r.status_code, 404)
+                self.assertIn("error", r.json())
+        self.assertFalse(EventoVTO.objects.exists())
+
+    def test_acepta_el_id_como_texto_numerico(self):
+        r = self._post(self.cliente, {"producto_id": str(self.prod.pk)})
+        self.assertEqual(r.status_code, 201)
 
     def test_producto_inexistente_devuelve_404(self):
         r = self._post(self.cliente, {"producto_id": 99999})
