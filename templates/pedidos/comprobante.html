@@ -194,7 +194,7 @@
           {% endif %}
         {% elif pedido.tipo_lente %}
         <div class="alert alert-light border py-2 mt-2 small text-muted">
-          {{ pedido.get_tipo_lente_display }} — no requiere receta de graduación.
+          {{ pedido.nota_sin_receta }}
         </div>
         {% endif %}
       </div>

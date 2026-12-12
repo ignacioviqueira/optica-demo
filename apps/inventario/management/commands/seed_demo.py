@@ -787,7 +787,6 @@ MOTIVOS_SIN_RECETA = [
 
 TIPOS_SIN_RECETA = [
     (Pedido.TipoLente.FILTRO_AZUL, 40),
-    (Pedido.TipoLente.DESCANSO, 25),
     (Pedido.TipoLente.RECAMBIO, 20),
     (Pedido.TipoLente.NEUTRO, 15),
 ]

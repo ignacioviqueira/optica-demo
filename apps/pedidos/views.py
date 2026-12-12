@@ -95,7 +95,7 @@ def checkout(request):
 
         # ── Tipo de lente: campo obligatorio ──────────────────────────────
         tipo_lente = request.POST.get("tipo_lente", "").strip()
-        valid_tipos = {choice[0] for choice in Pedido.TipoLente.choices}
+        valid_tipos = set(Pedido.TipoLente.values) - {Pedido.TipoLente.DESCANSO.value}
         if tipo_lente not in valid_tipos:
             messages.error(request, "Seleccioná el tipo de lente para continuar.")
             return redirect("pedidos:checkout")
@@ -336,12 +336,21 @@ def historial(request):
     """
     if request.user.rol == "gerencia":
         q = request.GET.get("q", "").strip()
-        pedidos = Pedido.objects.select_related("usuario").annotate(num_detalles=Count("detalles"))
+        # Orden explícito: con annotate() Django no aplica el `ordering` del modelo
+        pedidos = (
+            Pedido.objects.select_related("usuario")
+            .annotate(num_detalles=Count("detalles"))
+            .order_by("-fecha", "-pk")
+        )
         if q:
             pedidos = pedidos.filter(usuario__email__icontains=q)
         return render(request, "pedidos/historial.html", {"pedidos": pedidos, "q": q})
 
-    pedidos = Pedido.objects.filter(usuario=request.user).annotate(num_detalles=Count("detalles"))
+    pedidos = (
+        Pedido.objects.filter(usuario=request.user)
+        .annotate(num_detalles=Count("detalles"))
+        .order_by("-fecha", "-pk")
+    )
     return render(request, "pedidos/historial.html", {"pedidos": pedidos})
 
 

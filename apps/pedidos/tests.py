@@ -369,12 +369,32 @@ class CheckoutViewTest(TestCase):
         self.assertIsNone(pedido.receta)
 
     def test_checkout_tipo_lente_guardado_en_pedido(self):
-        for tipo in ("neutro", "recambio", "descanso", "filtro_azul"):
+        for tipo in ("neutro", "recambio", "filtro_azul"):
             items = [{"id": self.prod.pk, "nombre": "Prod Test", "precio": "10000", "cantidad": 1}]
             r = self._post_checkout(self.cliente, items, tipo_lente=tipo)
             self.assertEqual(r.status_code, 302)
             pedido = Pedido.objects.filter(usuario=self.cliente).order_by("-pk").first()
             self.assertEqual(pedido.tipo_lente, tipo)
+
+    def test_lentes_de_descanso_ya_no_se_puede_pedir(self):
+        items = [{"id": self.prod.pk, "nombre": "Prod Test", "precio": "10000", "cantidad": 1}]
+        r = self._post_checkout(self.cliente, items, tipo_lente="descanso")
+        self.assertRedirects(r, reverse("pedidos:checkout"), fetch_redirect_response=False)
+        self.assertFalse(Pedido.objects.filter(usuario=self.cliente).exists())
+
+    def test_el_checkout_ofrece_los_tipos_coherentes_con_la_ley(self):
+        self.c.force_login(self.cliente)
+        r = self.c.get(reverse("pedidos:checkout"))
+        self.assertEqual(
+            re.findall(r'name="tipo_lente" value="(\w+)"', r.content.decode()),
+            ["con_receta", "filtro_azul", "recambio", "neutro"],
+        )
+        self.assertContains(
+            r,
+            "Cambiás solo el armazón: se colocan tus cristales actuales, sin nueva graduación.",
+        )
+        for texto in ("descanso", "traé tu receta"):
+            self.assertNotContains(r, texto)
 
     def test_checkout_tipo_lente_con_receta_guardado(self):
         self.c.force_login(self.cliente)

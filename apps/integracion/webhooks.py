@@ -46,7 +46,7 @@ def notificar_pedido_validado(pedido) -> None:
             "pedido_id": pedido.pk,
             "usuario_email": pedido.usuario.email,
             "usuario_nombre": pedido.usuario.get_full_name() or pedido.usuario.email,
-            "total": str(pedido.total),
+            "total": precio_ar(pedido.total),
             "estado": pedido.get_estado_display(),
         },
     )

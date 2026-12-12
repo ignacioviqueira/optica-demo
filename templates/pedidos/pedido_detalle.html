@@ -168,7 +168,7 @@
     </div>
     {% elif pedido.tipo_lente and pedido.tipo_lente != "con_receta" and not pedido.receta and not pedido.receta_imagen %}
     <div class="alert alert-secondary">
-      <small>{{ pedido.get_tipo_lente_display }} — no requiere receta de graduación.</small>
+      <small>{{ pedido.nota_sin_receta }}</small>
     </div>
     {% elif not pedido.tipo_lente and not pedido.receta and not pedido.receta_imagen %}
     <div class="alert alert-secondary">

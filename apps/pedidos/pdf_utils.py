@@ -269,11 +269,7 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
             )
         )
     elif pedido.tipo_lente and pedido.tipo_lente != pedido.TipoLente.CON_RECETA:
-        elements.append(
-            Paragraph(
-                f"{pedido.get_tipo_lente_display()} — no requiere receta de graduación.", body
-            )
-        )
+        elements.append(Paragraph(pedido.nota_sin_receta, body))
     elif pedido.tipo_lente == pedido.TipoLente.CON_RECETA:
         elements.append(
             Paragraph(

@@ -101,6 +101,8 @@ class Pedido(models.Model):
 
         CON_RECETA = "con_receta", "Con receta"
         FILTRO_AZUL = "filtro_azul", "Filtro de luz azul"
+        # Ya no se ofrece (llevaba graduación sin receta, Ley 17.132): queda
+        # solo para mostrar pedidos anteriores
         DESCANSO = "descanso", "Lentes de descanso"
         RECAMBIO = "recambio", "Recambio de armazón"
         NEUTRO = "neutro", "Lente neutro (sin aumento)"
@@ -187,6 +189,15 @@ class Pedido(models.Model):
             nombre for campo, nombre in campos
             if self.receta is None or getattr(self.receta, campo) is None
         ]
+
+    @property
+    def nota_sin_receta(self) -> str:
+        """Aclaración para un tipo de lente sin receta: detalle, comprobante y orden de trabajo."""
+        if self.tipo_lente == self.TipoLente.RECAMBIO:
+            criterio = "se colocan los cristales actuales del cliente, sin nueva graduación"
+        else:
+            criterio = "no requiere receta de graduación"
+        return f"{self.get_tipo_lente_display()} — {criterio}."
 
     @property
     def requiere_sena(self) -> bool:

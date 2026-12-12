@@ -94,7 +94,7 @@ class NotificarPedidoValidadoTest(TestCase):
         payload = mock_post.call_args[1]["json"]
         self.assertEqual(payload["pedido_id"], self.pedido.pk)
         self.assertEqual(payload["usuario_email"], self.user.email)
-        self.assertIn("total", payload)
+        self.assertEqual(payload["total"], "25.000")  # el correo le antepone "$"
         self.assertIn("estado", payload)
 
     @override_settings(N8N_WEBHOOK_BASE="http://n8n-test:5678/webhook")

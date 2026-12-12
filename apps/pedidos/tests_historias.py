@@ -176,7 +176,12 @@ class OrdenDeTrabajoTest(Base):
             with self.subTest(tipo=tipo):
                 r = self._pdf(self.pedido(tipo_lente=tipo))
                 self.assertIn(tipo.label.split("(")[0].strip().split(" de ")[0].encode(), r.content)
-                self.assertIn(b"no requiere receta de graduaci", r.content)
+                criterio = (
+                    b"cristales actuales del cliente"
+                    if tipo == Pedido.TipoLente.RECAMBIO
+                    else b"no requiere receta de graduaci"
+                )
+                self.assertIn(criterio, r.content)
                 self.assertNotIn(b"ATENCION", r.content)
                 self.assertNotIn(b"anonimizada", r.content)
 
@@ -197,6 +202,49 @@ class OrdenDeTrabajoTest(Base):
             pdf = generar_orden_trabajo(self.pedido(tipo_lente="con_receta"))
         self.assertIn(b"ATENCION: Receta no digitalizada", pdf)
         self.assertNotIn(b"no requiere receta", pdf)
+
+
+class RecambioDeArmazonTest(Base):
+    def test_detalle_comprobante_y_orden_usan_el_mismo_criterio(self):
+        pedido = self.pedido(tipo_lente="recambio", estado="en_proceso")
+        criterio = "se colocan los cristales actuales del cliente, sin nueva graduación"
+        paginas = (
+            (self.gerencia, "pedidos:pedido_detalle"),
+            (self.cliente, "pedidos:comprobante"),
+        )
+        for quien, vista in paginas:
+            with self.subTest(vista=vista):
+                self.client.force_login(quien)
+                r = self.client.get(reverse(vista, args=[pedido.pk]))
+                self.assertContains(r, criterio)
+                self.assertNotContains(r, "no requiere receta")
+        with patch("reportlab.rl_config.pageCompression", 0):
+            pdf = generar_orden_trabajo(pedido)
+        self.assertIn(b"cristales actuales del cliente", pdf)
+        self.assertNotIn(b"no requiere receta", pdf)
+
+
+# ── HU-15: historial cronológico ────────────────────────────────────────────
+
+
+class HistorialCronologicoTest(Base):
+    def setUp(self):
+        super().setUp()
+        # Creados desordenados: el número de pedido no coincide con la fecha
+        por_antiguedad = {horas: self.pedido(horas=horas).pk for horas in (48, 1, 500, 24)}
+        self.esperado = [por_antiguedad[h] for h in (1, 24, 48, 500)]
+
+    def _listados(self, quien, **filtros):
+        self.client.force_login(quien)
+        r = self.client.get(reverse("pedidos:historial"), filtros)
+        return [p.pk for p in r.context["pedidos"]]
+
+    def test_el_cliente_los_ve_del_mas_reciente_al_mas_antiguo(self):
+        self.assertEqual(self._listados(self.cliente), self.esperado)
+
+    def test_gerencia_tambien_con_y_sin_busqueda(self):
+        self.assertEqual(self._listados(self.gerencia), self.esperado)
+        self.assertEqual(self._listados(self.gerencia, q="cli@"), self.esperado)
 
 
 # ── HU-11: aviso de "listo para retirar" ────────────────────────────────────

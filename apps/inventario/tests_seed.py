@@ -149,6 +149,9 @@ class SeedCoherenteTest(InvariantesDelDashboard, DatosSembrados):
             else:
                 self.assertLessEqual(p.receta.esfera_od, Decimal("-4"), p.pk)
 
+    def test_no_hay_pedidos_de_lentes_de_descanso(self):
+        self.assertFalse(Pedido.objects.filter(tipo_lente=Pedido.TipoLente.DESCANSO).exists())
+
     def test_las_recetas_son_plausibles(self):
         por_cliente = defaultdict(list)
         sin_cilindro = total = 0

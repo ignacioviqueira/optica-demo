@@ -48,7 +48,7 @@ Para probar un webhook manualmente:
 ```bash
 curl -X POST http://localhost:5678/webhook/pedido-validado \
   -H "Content-Type: application/json" \
-  -d '{"pedido_id": 1, "usuario_email": "test@demo.com", "total": "25000", "estado": "En Proceso de Armado", "usuario_nombre": "Test User"}'
+  -d '{"pedido_id": 1, "usuario_email": "test@demo.com", "total": "25.000", "estado": "En Proceso de Armado", "usuario_nombre": "Test User"}'
 ```
 
 ## Flujos disponibles
