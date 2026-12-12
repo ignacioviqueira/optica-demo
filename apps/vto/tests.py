@@ -322,15 +322,6 @@ class VTOViewTest(TestCase):
         self.assertIsNotNone(frame_url)
         self.assertIn("rayban_clubmaster_vto", frame_url)
 
-    def test_vto_sin_imagen_vto_no_setea_frame_url(self):
-        """Sin imagen_vto no se pasa producto_frame_url al template."""
-        self.prod.imagen_vto = ""
-        self.prod.save()
-        self.client.force_login(self.cliente)
-        r = self.client.get(reverse("vto:index") + f"?producto={self.prod.pk}")
-        self.assertEqual(r.status_code, 200)
-        self.assertIsNone(r.context.get("producto_frame_url"))
-
     def test_vto_pasa_armazones_al_context(self):
         """El context incluye todos los armazones activos para el panel de thumbnails."""
         self.client.force_login(self.cliente)
@@ -393,3 +384,27 @@ class SinImagenVtoTest(TestCase):
     def test_la_grilla_del_catalogo_mira_la_imagen(self):
         r = self.client.get(reverse("catalogo:index"))
         self.assertContains(r, "esArmazon && Boolean(p.imagen_vto_url)")
+
+    def test_redirige_si_el_modelo_no_se_puede_probar(self):
+        aviso = "Este modelo no tiene prueba virtual disponible."
+        cristales = Categoria.objects.create(nombre="Cristales")
+        sin_imagen = make_producto(Categoria.objects.get(nombre="Armazones"), nombre="Sin PNG")
+        otro = make_producto(cristales, nombre="Cristal")
+        baja = make_producto(Categoria.objects.get(nombre="Armazones"), nombre="De baja")
+        Producto.objects.filter(pk=baja.pk).update(activo=False, imagen_vto="vto/x.png")
+        casos = (
+            (sin_imagen, reverse("catalogo:detalle", args=[sin_imagen.pk])),
+            (otro, reverse("catalogo:detalle", args=[otro.pk])),
+            (baja, reverse("catalogo:index")),
+        )
+        for producto, destino in casos:
+            with self.subTest(producto=producto.nombre):
+                r = self.client.get(reverse("vto:index"), {"producto": producto.pk}, follow=True)
+                self.assertRedirects(r, destino)
+                self.assertContains(r, aviso)
+
+    def test_producto_que_no_existe_devuelve_404(self):
+        for valor in ("99999", "abc", "-1", "9" * 5000):
+            with self.subTest(valor=valor):
+                r = self.client.get(reverse("vto:index"), {"producto": valor})
+                self.assertEqual(r.status_code, 404)

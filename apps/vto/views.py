@@ -7,7 +7,9 @@ virtuales (un modelo superpuesto sobre una foto) que alimentan las métricas del
 dashboard.
 """
 
-from django.shortcuts import get_object_or_404, render
+from django.contrib import messages
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -32,16 +34,28 @@ def index(request):
     """
     GET /vto/?producto=<id>
     Pantalla de Prueba Virtual. Si se pasa ?producto=<id> pre-carga ese armazón.
+    Si ese producto no se puede probar, avisa y redirige; si no existe, 404.
     """
     producto_id = request.GET.get("producto")
     producto = None
     producto_frame_url = None
     if producto_id:
+        if not producto_id.isdecimal() or len(producto_id) > 18:
+            raise Http404
         producto = get_object_or_404(
-            Producto.objects.select_related("categoria"), pk=producto_id, activo=True
+            Producto.objects.select_related("categoria"), pk=producto_id
         )
-        if producto.imagen_vto_url and producto.categoria.nombre == "Armazones":
-            producto_frame_url = producto.imagen_vto_url
+        if not (
+            producto.activo
+            and producto.imagen_vto_url
+            and producto.categoria.nombre == "Armazones"
+        ):
+            messages.warning(request, "Este modelo no tiene prueba virtual disponible.")
+            # La ficha de un producto dado de baja no es pública (404): va al catálogo
+            if not producto.activo:
+                return redirect("catalogo:index")
+            return redirect("catalogo:detalle", pk=producto.pk)
+        producto_frame_url = producto.imagen_vto_url
 
     armazones = (
         Producto.objects.filter(activo=True, categoria__nombre="Armazones")
