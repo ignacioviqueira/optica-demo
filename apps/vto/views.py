@@ -2,8 +2,9 @@
 Vistas del módulo de Prueba Virtual (VTO — Virtual Try-On) (HU-06, HU-07, HU-13).
 
 La detección facial y el overlay del armazón se ejecutan 100 % en el navegador
-con OpenCV.js (WASM); este módulo solo sirve la pantalla y registra los eventos
-de conversión (VTO → carrito) que alimentan las métricas del dashboard.
+con OpenCV.js (WASM); este módulo solo sirve la pantalla y registra las pruebas
+virtuales (un modelo superpuesto sobre una foto) que alimentan las métricas del
+dashboard.
 """
 
 from django.shortcuts import get_object_or_404, render
@@ -63,7 +64,8 @@ def index(request):
 class RegistrarEventoVTOView(APIView):
     """
     POST /api/vto/evento/
-    Registra un evento de conversión VTO → carrito (HU-13).
+    Registra una prueba virtual: el armazón quedó superpuesto sobre una foto con
+    rostro detectado (HU-13). El navegador envía una sola por producto y por foto.
     Body JSON: { "producto_id": <int> }
 
     La foto del usuario nunca llega a esta vista: la detección facial y el

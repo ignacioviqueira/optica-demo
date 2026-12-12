@@ -3,7 +3,7 @@ from django.db import models
 
 
 class EventoVTO(models.Model):
-    """Conversión: usuario probó un armazón desde el VTO y lo añadió al carrito (HU-13)."""
+    """Prueba virtual: el usuario vio un armazón superpuesto sobre su foto (HU-13)."""
 
     usuario = models.ForeignKey(
         settings.AUTH_USER_MODEL,

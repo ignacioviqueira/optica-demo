@@ -609,6 +609,8 @@ let ocvReady    = false;
 let baseImg     = null;
 let calib       = null;
 let frameImg    = null;
+// Modelos ya registrados como probados sobre la foto actual (HU-13)
+const probados  = new Set();
 
 let productoActual = { id: null, nombre: '', marca: '', precio: '', stockActual: null };
 
@@ -746,7 +748,25 @@ function renderAll() {
   const ctx    = canvas.getContext('2d');
   if (!baseImg) return;
   ctx.drawImage(baseImg, 0, 0, canvas.width, canvas.height);
-  if (calib && frameImg) drawOverlay(ctx);
+  if (calib && frameImg) {
+    drawOverlay(ctx);
+    registrarPrueba(frameImg.productoId);
+  }
+}
+
+// Registra la prueba virtual (HU-13): una vez por producto y por foto cargada.
+// Solo viaja producto_id; la foto nunca sale del navegador. No se espera la
+// respuesta: si falla, la prueba virtual sigue igual.
+function registrarPrueba(productoId) {
+  if (USER_ROL !== 'cliente' || probados.has(productoId)) return;
+  probados.add(productoId);
+  fetch('/api/vto/evento/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRFTOKEN },
+    body: JSON.stringify({ producto_id: productoId }),
+  })
+    .then(r => { if (!r.ok) console.warn('Evento VTO rechazado:', r.status); })
+    .catch(e => console.warn('Evento VTO no registrado:', e));
 }
 
 function drawOverlay(ctx) {
@@ -801,6 +821,7 @@ function cargarImagen(src) {
 
     baseImg = img;
     calib   = null;
+    probados.clear();
     actualizarEstadoControles();
     renderAll();
     runDetection();
@@ -837,6 +858,7 @@ function selectArmazon(arm) {
 
   if (arm.frameUrl) {
     const img = new Image();
+    img.productoId = arm.id;
     img.onload  = () => { frameImg = img; renderAll(); };
     img.onerror = () => { frameImg = null; console.warn('No se pudo cargar frame VTO:', arm.frameUrl); };
     img.src = arm.frameUrl;
@@ -850,21 +872,12 @@ function selectArmazon(arm) {
 
 // ── Añadir al carrito ─────────────────────────────────────────────────────────
 
-async function addToCart() {
+function addToCart() {
   const { id, nombre, precio } = productoActual;
   if (!id) {
     setAlerta('Seleccioná un armazón del catálogo para añadir al carrito.', 'warning');
     return;
   }
-
-  try {
-    const r = await fetch('/api/vto/evento/', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRFTOKEN },
-      body: JSON.stringify({ producto_id: id }),
-    });
-    if (!r.ok) console.warn('Evento VTO rechazado:', r.status);
-  } catch (e) { console.warn('Evento VTO no registrado:', e); }
 
   const carrito = JSON.parse(localStorage.getItem('carrito') || '[]');
   const idx = carrito.findIndex(i => i.id == id);

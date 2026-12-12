@@ -232,6 +232,38 @@ class EventoVTOAPITest(TestCase):
         self.assertFalse(hasattr(evento, "foto"))
 
 
+# ── Cuándo se registra la prueba (HU-13) ──────────────────────────────────────
+
+
+class RegistroDePruebaEnPantallaTest(TestCase):
+    """
+    El momento del registro lo decide el JS de /vto/; acá se controla el código
+    que entrega el servidor. El comportamiento se verificó en el navegador.
+    """
+
+    def setUp(self):
+        self.client.force_login(make_user("js_vto@test.com", "cliente"))
+        make_producto(Categoria.objects.create(nombre="Armazones"))
+        self.html = self.client.get(reverse("vto:index")).content.decode()
+
+    def _funcion(self, nombre):
+        inicio = self.html.index(f"function {nombre}(")
+        return self.html[inicio : self.html.index("\n}", inicio)]
+
+    def test_hay_un_solo_envio_y_solo_lleva_producto_id(self):
+        self.assertEqual(self.html.count("/api/vto/evento/"), 1)
+        envio = self._funcion("registrarPrueba")
+        self.assertIn("body: JSON.stringify({ producto_id: productoId })", envio)
+
+    def test_se_registra_al_dibujar_y_no_al_anadir_al_carrito(self):
+        self.assertIn("registrarPrueba(", self._funcion("renderAll"))
+        self.assertNotIn("registrarPrueba", self._funcion("addToCart"))
+        self.assertNotIn("fetch(", self._funcion("addToCart"))
+
+    def test_una_foto_nueva_reinicia_los_modelos_probados(self):
+        self.assertIn("probados.clear()", self._funcion("cargarImagen"))
+
+
 # ── Vista HTML /vto/ ──────────────────────────────────────────────────────────
 
 

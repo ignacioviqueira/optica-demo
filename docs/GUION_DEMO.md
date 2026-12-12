@@ -80,7 +80,9 @@ inventario y precios → dashboard.
 - Explicá: detección Haar de rostro y ojos → escala por distancia interpupilar y rotación por
   el eje ocular (HU-06 / HU-07). Mové un poco los sliders de ajuste fino.
 - Probá otro armazón desde las miniaturas de la derecha, y volvé a **Wayfarer Ease**.
-- **Añadir al carrito** → registra el evento de conversión (HU-13).
+- Cada modelo que se dibuja sobre la foto queda registrado como prueba virtual (HU-13), una
+  vez por modelo y por foto.
+- **Añadir al carrito**.
 
 ## 5. Pedido "Con receta" (1:20)
 
@@ -153,8 +155,8 @@ inventario y precios → dashboard.
   gráfico de ventas, productos más vendidos y **con bajo movimiento** (HU-12), los **10 modelos
   más probados** con sus ventas (HU-13) y alertas de stock crítico. El filtro de período
   afecta a todos esos datos.
-- Si preguntan qué es una "prueba virtual": se cuenta cuando el cliente toca *Añadir al
-  carrito* dentro del probador.
+- Si preguntan qué es una "prueba virtual": un armazón superpuesto sobre una foto con rostro
+  detectado; cuenta una vez por modelo y por foto, se añada o no al carrito.
 
 > Después de la demo quedan precios y pedidos modificados. Para repetirla desde cero:
 > `docker compose down -v` y `docker compose up`.
