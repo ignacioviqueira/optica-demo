@@ -14,7 +14,7 @@ medida automáticamente con visión por computadora, y se rota para alinearse co
 el eje ocular.
 
 Cubre las historias de usuario HU-06 (superposición 2D), HU-07 (calibración por
-IPD y eje), y HU-13 (registro de conversión para métricas del dashboard).
+IPD y eje), y HU-13 (registro de pruebas virtuales para las métricas del dashboard).
 
 ---
 
@@ -146,8 +146,11 @@ pequeñas imprecisiones de la detección (HU-07).
          ↓
   Usuario ajusta sliders → renderAll() se ejecuta en tiempo real
          ↓
+  Cada vez que un armazón queda superpuesto sobre un rostro:
+    → POST /api/vto/evento/ { producto_id }  ← registra la prueba virtual (HU-13)
+      (solo clientes, una vez por producto y por foto; la foto no se envía)
+
   Usuario hace clic "Añadir al carrito"
-    → POST /api/vto/evento/ { producto_id }  ← registra conversión (HU-13)
     → localStorage["carrito"] actualizado
     → badge del carrito actualizado
 ```

@@ -77,4 +77,12 @@ mostrar ambos caminos — datos + imagen):
 | Cilindro | −0.75 | −0.50 |
 | Eje | 170° | 175° |
 | DNP | 64 mm | |
-| Fecha de emisión | 15/01/2026 | |
+| Fecha de emisión | 12/10/2026 | |
+
+La fecha es de dos meses antes del día en que se generó la imagen. Si la demo es mucho más
+adelante (a partir de un año la receta se ve vencida), regenerala y actualizá la fecha de esta
+tabla y la del [guion](../GUION_DEMO.md):
+
+```bash
+docker compose run --rm web python docs/demo/generar_receta_ejemplo.py
+```

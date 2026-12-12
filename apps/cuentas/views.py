@@ -14,6 +14,7 @@ from django.contrib.auth import authenticate, get_user_model, login
 from django.contrib.auth.views import LogoutView as DjangoLogoutView
 from django.shortcuts import redirect, render
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 
 from .forms import LoginForm, RegisterForm
 
@@ -86,7 +87,13 @@ def login_view(request):
             auth_user.save(update_fields=["failed_login_attempts", "locked_until"])
             login(request, auth_user)
             next_url = request.GET.get("next")
-            if next_url:
+            # Solo rutas de este sitio: un ?next= externo se ignora (open redirect)
+            # La barra inicial evita que redirect() lo tome como nombre de vista
+            if next_url and next_url.startswith("/") and url_has_allowed_host_and_scheme(
+                next_url,
+                allowed_hosts={request.get_host()},
+                require_https=request.is_secure(),
+            ):
                 return redirect(next_url)
             return redirigir_por_rol(auth_user)
 

@@ -96,7 +96,8 @@ inventario y precios → dashboard.
   | OD | -2.50 | -0.75 | 170 |
   | OI | -2.25 | -0.50 | 175 |
 
-  DNP **64**, fecha de emisión **15/01/2026**.
+  DNP **64**, fecha de emisión **12/10/2026** (la que figura en la imagen; si la regeneraste,
+  usá la nueva, ver [docs/demo/README.md](demo/README.md)).
 - Subí `docs/demo/receta-ejemplo.jpg`.
 - Tildá la autorización de uso de la receta: sin eso el pedido no se confirma.
 - Si preguntan por el precio: *"se toma siempre de la base al confirmar; si cambió desde que

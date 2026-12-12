@@ -3,15 +3,20 @@ Genera docs/demo/receta-ejemplo.jpg: una receta oftalmológica FICTICIA (datos
 inventados, ninguna persona real) para cargar en el checkout durante la demo.
 No corre en producción ni en tests — es un script de preparación, una sola vez.
 
+La fecha de emisión es de dos meses antes del día en que se genera, así que
+conviene volver a correrlo si la imagen quedó vieja.
+
 Uso (requiere Pillow, ya incluido en requirements.txt):
     docker compose run --rm web python docs/demo/generar_receta_ejemplo.py
 """
 
+import datetime
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 OUT = Path(__file__).parent / "receta-ejemplo.jpg"
+EMISION = datetime.date.today() - datetime.timedelta(days=61)
 
 FONT_DIR = Path("/usr/local/lib/python3.12/site-packages/reportlab/fonts")
 FONT_REG = str(FONT_DIR / "Vera.ttf")
@@ -59,7 +64,7 @@ y += 40
 
 campos = [
     ("Paciente:", "Paciente de Ejemplo (demo)"),
-    ("Fecha de emisión:", "15/01/2026"),
+    ("Fecha de emisión:", f"{EMISION:%d/%m/%Y}"),
     ("Profesional:", "Dra. Marisa Beltrán (M.P. 12.345, ficticia)"),
 ]
 for label, value in campos:

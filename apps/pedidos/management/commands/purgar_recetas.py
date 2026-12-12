@@ -2,12 +2,11 @@
 python manage.py purgar_recetas [--dry-run]
 
 Política de retención de recetas oftalmológicas (dato de salud sensible, HU-03):
-borra el archivo de imagen de receta y elimina los datos numéricos de prescripción
-(esfera, cilindro, eje, DNP) de los pedidos ENTREGADO o RECHAZADO cuya fecha de
+borra el archivo de imagen de receta y anonimiza los datos numéricos de prescripción
+(esfera, cilindro, eje, DNP), desvinculándolos del cliente y del pedido, en los pedidos ENTREGADO o RECHAZADO cuya fecha de
 finalización (`Pedido.finalizado_en`) supera RECETAS_RETENCION_MESES (ver settings,
 default 12 meses). El pedido y sus detalles de venta se conservan para el historial
-comercial — solo se elimina el dato sensible, tal como se informa en el texto de
-consentimiento mostrado en el checkout.
+comercial.
 """
 
 from django.conf import settings
@@ -21,7 +20,7 @@ from apps.pedidos.retencion import (
 
 class Command(BaseCommand):
     help = (
-        "Purga (borra) las recetas de pedidos entregados/rechazados que superaron "
+        "Purga (borra la imagen y anonimiza) las recetas de pedidos finalizados que superaron "
         "RECETAS_RETENCION_MESES desde su finalización."
     )
 

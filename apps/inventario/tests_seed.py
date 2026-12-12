@@ -173,6 +173,23 @@ class SeedCoherenteTest(InvariantesDelDashboard, DatosSembrados):
             esferas = [r.esfera_od for r in recetas]
             self.assertLessEqual(max(esferas) - min(esferas), Decimal("0.5"))
 
+    def test_las_emisiones_de_un_cliente_siguen_el_orden_de_sus_pedidos(self):
+        anterior = {}
+        repetidos = 0
+        for p in Pedido.objects.filter(receta__isnull=False).order_by("fecha"):
+            if p.usuario_id in anterior:
+                repetidos += 1
+                self.assertGreaterEqual(p.receta.fecha_emision, anterior[p.usuario_id], p.pk)
+            anterior[p.usuario_id] = p.receta.fecha_emision
+        self.assertGreater(repetidos, 5)
+
+    def test_la_receta_del_pedido_de_demo_es_de_hace_dos_meses(self):
+        plan_b = Pedido.objects.get(
+            usuario__email="cliente@optica.demo", estado=E.PENDIENTE_VALIDACION
+        )
+        hoy = timezone.localdate()
+        self.assertEqual((hoy - plan_b.receta.fecha_emision).days, 61)
+
     def test_sena_el_mismo_dia_o_hasta_2_despues_y_antes_de_la_entrega(self):
         for p in Pedido.objects.all():
             if p.sena_pagada_en:

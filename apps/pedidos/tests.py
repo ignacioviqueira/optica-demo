@@ -9,7 +9,8 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.test import Client, TestCase, override_settings
+from django.db import connection
+from django.test import Client, TestCase, override_settings, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -1139,8 +1140,46 @@ class PurgarRecetasCommandTest(TestCase):
         self.assertFalse(bool(pedido.receta_imagen))
         self.assertFalse(os.path.exists(archivo_path))
         self.assertFalse(Receta.objects.filter(pk=receta_pk).exists())
-        # El pedido (historial de venta) se conserva, solo se elimina el dato sensible.
+        # La graduación se conserva, sin cliente ni pedido que la identifiquen.
+        anonima = Receta.objects.get()
+        self.assertIsNone(anonima.usuario)
+        self.assertEqual(anonima.pedidos.count(), 0)
+        self.assertEqual(
+            (anonima.esfera_od, anonima.cilindro_od, anonima.eje_od, anonima.dnp),
+            (Decimal("-2.00"), Decimal("-0.50"), 90, Decimal("62.00")),
+        )
+        self.assertEqual(anonima.fecha_emision, datetime.date(2023, 1, 1))
+        self.assertGreaterEqual(anonima.pk, 10**12)  # id no correlativo
+        self.assertIn("anonimizada", str(anonima))
+        self.assertFalse(self.cliente.recetas.exists())
+        # El pedido (historial de venta) se conserva.
         self.assertTrue(Pedido.objects.filter(pk=pedido.pk, estado=Pedido.Estado.ENTREGADO).exists())
+
+    def test_de_la_fecha_de_emision_queda_solo_el_anio(self):
+        hace_13_meses = timezone.now() - datetime.timedelta(days=30 * 13)
+        pedido = self._make_pedido(Pedido.Estado.ENTREGADO, hace_13_meses)
+        Receta.objects.filter(pk=pedido.receta_id).update(fecha_emision=datetime.date(2023, 8, 17))
+        call_command("purgar_recetas")
+        self.assertEqual(Receta.objects.get().fecha_emision, datetime.date(2023, 1, 1))
+
+    def test_receta_compartida_se_anonimiza_cuando_vence_el_ultimo_pedido(self):
+        hace = lambda meses: timezone.now() - datetime.timedelta(days=30 * meses)
+        vencido = self._make_pedido(Pedido.Estado.ENTREGADO, hace(13))
+        vigente = self._make_pedido(Pedido.Estado.ENTREGADO, hace(2), con_receta=False)
+        Pedido.objects.filter(pk=vigente.pk).update(receta=vencido.receta)
+        call_command("purgar_recetas")
+        self.assertEqual(Receta.objects.get().usuario, self.cliente)
+
+        Pedido.objects.filter(pk=vigente.pk).update(finalizado_en=hace(13))
+        call_command("purgar_recetas")
+        self.assertIsNone(Receta.objects.get().usuario)
+
+    def test_la_receta_anonimizada_sobrevive_a_la_baja_del_cliente(self):
+        hace_13_meses = timezone.now() - datetime.timedelta(days=30 * 13)
+        self._make_pedido(Pedido.Estado.ENTREGADO, hace_13_meses)
+        call_command("purgar_recetas")
+        self.cliente.delete()
+        self.assertEqual(Receta.objects.count(), 1)
 
     def test_purga_pedido_rechazado_vencido_sin_imagen(self):
         hace_13_meses = timezone.now() - datetime.timedelta(days=30 * 13)
@@ -1208,6 +1247,41 @@ class PurgarRecetasCommandTest(TestCase):
         call_command("purgar_recetas")
         pedido.refresh_from_db()
         self.assertIsNone(pedido.receta)
+
+
+class AnonimizacionSinRastroTest(TransactionTestCase):
+    """Con transacciones reales: PostgreSQL marca cada fila con la que la escribió."""
+
+    def _vencido(self, cliente, esfera):
+        receta = Receta.objects.create(
+            usuario=cliente, esfera_od=esfera, cilindro_od=Decimal("0"), eje_od=0,
+            dnp=Decimal("62"), fecha_emision=datetime.date(2023, 5, 5),
+        )
+        return Pedido.objects.create(
+            usuario=cliente, total=Decimal("1000"), estado=Pedido.Estado.ENTREGADO,
+            tipo_lente=Pedido.TipoLente.CON_RECETA, receta=receta,
+            finalizado_en=timezone.now() - datetime.timedelta(days=30 * 13),
+        )
+
+    def test_las_anonimas_no_quedan_marcadas_con_su_pedido(self):
+        cliente = make_user("rastro@test.com", "cliente")
+        self._vencido(cliente, Decimal("-1.00"))
+        call_command("purgar_recetas", stdout=io.StringIO())
+        primer_id = Receta.objects.get().pk
+        self._vencido(cliente, Decimal("-3.00"))
+        call_command("purgar_recetas", stdout=io.StringIO())
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*), count(DISTINCT xmin::text) FROM pedidos_receta "
+                "WHERE usuario_id IS NULL"
+            )
+            self.assertEqual(cursor.fetchone(), (2, 1))
+        self.assertFalse(Receta.objects.filter(pk=primer_id).exists())
+        self.assertEqual(
+            sorted(Receta.objects.values_list("esfera_od", flat=True)),
+            [Decimal("-3.00"), Decimal("-1.00")],
+        )
 
 
 # ── Coherencia del seed: pedidos con receta tienen consentimiento ───────────

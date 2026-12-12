@@ -34,8 +34,11 @@ class Receta(models.Model):
     prescripción monocular y recetas antiguas que solo registran OD.
     """
 
+    # Vacío en las recetas anonimizadas al vencer la retención (retencion.py)
     usuario = models.ForeignKey(
         settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
         on_delete=models.CASCADE,
         related_name="recetas",
     )
@@ -57,7 +60,7 @@ class Receta(models.Model):
         ordering = ["-fecha_emision"]
 
     def __str__(self):
-        return f"Receta #{self.pk} — {self.usuario} ({self.fecha_emision})"
+        return f"Receta #{self.pk} — {self.usuario or 'anonimizada'} ({self.fecha_emision})"
 
     @property
     def tiene_oi(self) -> bool:

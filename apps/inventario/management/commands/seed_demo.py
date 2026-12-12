@@ -890,10 +890,20 @@ def _graduacion(rng, alta=False):
     }
 
 
-def _receta_para(rng, graduacion, dia_pedido, motivo):
-    """Datos de la receta de un pedido; emitida entre 1 y 11 meses antes."""
-    dias = rng.randint(400, 700) if motivo == MOTIVO_VENCIDA else rng.randint(31, 330)
-    datos = {**graduacion, "fecha_emision": dia_pedido - datetime.timedelta(days=dias)}
+def _receta_para(rng, graduacion, dia_pedido, motivo, anterior=None):
+    """
+    Datos de la receta de un pedido; emitida entre 1 y 11 meses antes y nunca
+    antes que la del pedido anterior del mismo cliente (`anterior`).
+    """
+    if motivo == MOTIVO_VENCIDA:
+        emision = dia_pedido - datetime.timedelta(days=rng.randint(400, 700))
+    else:
+        desde = dia_pedido - datetime.timedelta(days=330)
+        hasta = dia_pedido - datetime.timedelta(days=31)
+        if anterior:
+            desde = min(max(desde, anterior), hasta)
+        emision = desde + datetime.timedelta(days=rng.randint(0, (hasta - desde).days))
+    datos = {**graduacion, "fecha_emision": emision}
     if motivo == MOTIVO_SIN_EJE:
         datos["cilindro_oi"] = datos["cilindro_oi"] or Decimal("-0.75")
         datos["eje_oi"] = None
@@ -975,9 +985,6 @@ def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
             "fin": None,
             "demo": demo,
         }
-        if con_receta and motivo != MOTIVO_ILEGIBLE:
-            plan["receta"] = _receta_para(rng, graduaciones[cliente.pk], fecha.date(), motivo)
-
         fabricado = estado not in (Pedido.Estado.PENDIENTE_VALIDACION, Pedido.Estado.RECHAZADO)
         if con_receta and fabricado:
             # El mismo día o hasta 2 después, y siempre antes de la entrega
@@ -1050,6 +1057,27 @@ def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
     plan_b = pedido(cliente_demo, fecha_demo, E.PENDIENTE_VALIDACION, True, demo=True)
     plan_b["imagen"] = "legible"
     pedidos.append(plan_b)
+
+    # Las recetas se cargan en orden cronológico: las fechas de emisión de un
+    # mismo cliente siguen el orden de sus pedidos
+    ultima_emision = {}
+    for plan in sorted(pedidos, key=lambda p: p["fecha"]):
+        if plan["tipo"] != Pedido.TipoLente.CON_RECETA or plan["motivo"] == MOTIVO_ILEGIBLE:
+            continue
+        if plan["motivo"] == MOTIVO_VENCIDA and plan["cliente"].pk in ultima_emision:
+            # Ya presentó una receta vigente: la vencida es de alguien sin historial
+            plan["cliente"] = rng.choice([c for c in compradores if c.pk not in ultima_emision])
+        cliente = plan["cliente"].pk
+        plan["receta"] = _receta_para(
+            rng,
+            graduaciones[cliente],
+            plan["fecha"].date(),
+            plan["motivo"],
+            ultima_emision.get(cliente),
+        )
+        ultima_emision[cliente] = plan["receta"]["fecha_emision"]
+    # La del pedido de demo coincide con docs/demo/receta-ejemplo.jpg: dos meses
+    plan_b["receta"]["fecha_emision"] = hoy - datetime.timedelta(days=61)
     return pedidos
 
 

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -119,6 +120,29 @@ class LoginViewTest(TestCase):
             LOGIN_URL, {"email": "ventas@test.com", "password": "Test@1234"}, follow=True
         )
         self.assertRedirects(r, "/pedidos/operativo/")
+
+    def _entrar_con_next(self, destino):
+        url = f"{LOGIN_URL}?{urlencode({'next': destino})}"
+        return self.client.post(url, {"email": "cliente@test.com", "password": "Test@1234"})
+
+    def test_next_interno_se_respeta(self):
+        r = self._entrar_con_next("/pedidos/mis-pedidos/?pagina=2")
+        self.assertEqual(r["Location"], "/pedidos/mis-pedidos/?pagina=2")
+
+    def test_next_externo_se_ignora(self):
+        externos = (
+            "https://sitio-ajeno.example/robo",
+            "//sitio-ajeno.example",
+            "/\\sitio-ajeno.example",
+            "javascript:alert(1)",
+            "abc",
+            "catalogo:index",
+        )
+        for destino in externos:
+            with self.subTest(destino=destino):
+                r = self._entrar_con_next(destino)
+                self.assertEqual(r["Location"], "/catalogo/")
+                self.client.logout()
 
     def test_credenciales_incorrectas_muestra_error(self):
         r = self.client.post(LOGIN_URL, {"email": "cliente@test.com", "password": "Mala@1234"})

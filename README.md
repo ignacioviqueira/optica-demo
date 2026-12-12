@@ -354,10 +354,17 @@ docker compose run --rm web python manage.py purgar_recetas --dry-run
 docker compose run --rm web python manage.py purgar_recetas
 ```
 
-borra el archivo de `receta_imagen` del storage y elimina el registro `Receta` (esfera,
-cilindro, eje, DNP) de todo pedido Entregado/Rechazado cuyo `finalizado_en` supere la
-retención configurada. El `Pedido` y sus `DetallePedido` **se conservan** — es historial de
-venta, no un dato de salud — solo se borra lo sensible.
+en todo pedido Entregado/Rechazado cuyo `finalizado_en` supere la retención configurada,
+**elimina la imagen** de la receta del storage y **anonimiza los datos de graduación**: la
+receta queda desvinculada del cliente y del pedido. Se conservan esfera, cilindro, eje y DNP en
+un registro sin usuario, con un id aleatorio (uno correlativo permitiría deducir de qué pedido
+salió) y, de la fecha de emisión, solo el año. En cada corrida se reescriben todas las
+recetas anónimas juntas y en orden aleatorio, para que tampoco los datos internos de PostgreSQL
+indiquen de qué pedido salió cada una.
+
+Límite conocido: como los valores de graduación se conservan exactos, si el mismo cliente tiene
+otra receta vigente con esos mismos valores, quien tenga acceso a la base podría relacionarlas. El `Pedido` y sus `DetallePedido` **se
+conservan** como historial de venta.
 
 **Ejecución automática.** El flujo `purga-recetas` de n8n
 (`n8n/workflows/PurgaRecetas4Kd9.json`) corre todos los días a las 03:00 y llama a
@@ -393,7 +400,7 @@ docker compose run --rm web python manage.py test
 ```
 
 ```
-Ran 495 tests — OK (0 failures, 0 errors; ~5 min)
+Ran 503 tests — OK (0 failures, 0 errors; ~5 min)
 ```
 
 | Módulo | Qué se prueba |
