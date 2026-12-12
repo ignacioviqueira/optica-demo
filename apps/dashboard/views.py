@@ -266,10 +266,11 @@ def export_csv(request):
         periodo = "mes"
     fecha_inicio, fecha_fin = _date_range(periodo)
 
-    # BOM para compatibilidad con Excel
-    response = HttpResponse(content_type="text/csv; charset=utf-8-sig")
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="pedidos_{periodo}.csv"'
 
+    # BOM para Excel, una sola vez: con charset utf-8-sig se repetía en cada línea
+    response.write("\ufeff")
     writer = csv.writer(response)
     writer.writerow(["N° Pedido", "Fecha", "Cliente", "Email", "Total", "Estado", "Receta"])
 

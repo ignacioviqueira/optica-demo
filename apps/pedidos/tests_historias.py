@@ -224,6 +224,17 @@ class RecambioDeArmazonTest(Base):
         self.assertNotIn(b"no requiere receta", pdf)
 
 
+class FechaDeEmisionTest(Base):
+    def test_comprobante_y_detalle_la_muestran_en_dd_mm_aaaa(self):
+        receta = self.receta(fecha_emision=datetime.date(2026, 3, 5))
+        pedido = self.pedido(tipo_lente="con_receta", receta=receta)
+        for quien, vista in ((self.cliente, "comprobante"), (self.gerencia, "pedido_detalle")):
+            with self.subTest(vista=vista):
+                self.client.force_login(quien)
+                r = self.client.get(reverse(f"pedidos:{vista}", args=[pedido.pk]))
+                self.assertContains(r, "05/03/2026")
+
+
 # ── HU-15: historial cronológico ────────────────────────────────────────────
 
 

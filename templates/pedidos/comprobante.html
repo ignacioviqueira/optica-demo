@@ -175,7 +175,7 @@
             </table>
             <div class="d-flex gap-4 small text-muted">
               <span>DNP: <span class="fw-semibold text-dark">{{ pedido.receta.dnp }} mm</span></span>
-              <span>Emisión: <span class="fw-semibold text-dark">{{ pedido.receta.fecha_emision }}</span></span>
+              <span>Emisión: <span class="fw-semibold text-dark">{{ pedido.receta.fecha_emision|date:"d/m/Y" }}</span></span>
             </div>
           </div>
           {% elif pedido.receta_imagen %}

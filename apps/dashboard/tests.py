@@ -223,6 +223,14 @@ class DashboardExportCSVTest(TestCase):
         Pedido.objects.create(usuario=self.cliente, total=Decimal("20000"))
         self.c = Client()
 
+    def test_el_bom_aparece_una_sola_vez_y_al_inicio(self):
+        self.c.force_login(self.gerencia)
+        r = self.c.get(reverse("dashboard:export_csv") + "?periodo=todo")
+        bom = "\ufeff".encode("utf-8")
+        self.assertTrue(r.content.startswith(bom))
+        self.assertEqual(r.content.count(bom), 1)
+        self.assertGreater(r.content.count(b"\r\n"), 2)
+
     def test_export_accesible_para_gerencia(self):
         self.c.force_login(self.gerencia)
         r = self.c.get(reverse("dashboard:export_csv") + "?periodo=todo")
