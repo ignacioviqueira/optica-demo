@@ -169,15 +169,19 @@ Sobre una instancia recién creada con `docker compose down -v`:
 
 - **Recorrido en Chrome (headless, todos los dominios externos bloqueados):** los 11 tramos,
   con la detección facial real sobre las 3 fotos de `docs/demo/`, la carga de la receta, el
-  PDF, MailHog, la actualización de precios y los gráficos. No hubo pedidos de red fuera de
+  PDF, MailHog (pedido en proceso y listo para retirar), el aviso de demorados, volver a comprar,
+  la actualización de precios, los gráficos y las tablas del dashboard. No hubo pedidos de red fuera de
   `localhost` ni excepciones de JavaScript.
 - **Casos de borde en el navegador:** carrito con un precio viejo (avisa y pide confirmar de
   nuevo), pedido sin receta, "atrás" y confirmar otra vez una actualización de precios, y
-  guardar un producto.
+  guardar un producto, abrir un comprobante viejo con cosas en el carrito, arrastrar al probador
+  un archivo que no es JPG ni PNG, entrar al dashboard sin ser Gerencia y enviar el acceso y el
+  registro con campos vacíos.
 - **Lado servidor con la red de Docker aislada** (`internal: true`): login, pedido con receta,
   acceso protegido a la imagen, seña, validación, webhook → n8n → MailHog, PDF, entrega,
-  inventario, dashboard y los dos flujos de n8n (pedido validado y stock crítico).
-- **No se probó:** el arrastrar y soltar (los archivos se cargaron por el selector), la cámara,
+  inventario, dashboard y los flujos de n8n por webhook (pedido validado, pedido listo y stock
+  crítico). El flujo programado que purga recetas vencidas (03:00) no forma parte del recorrido.
+- **No se probó:** arrastrar y soltar con el mouse (se simuló el evento), la cámara,
   ni `up --build` con la red física desconectada. Por eso el día de la defensa conviene
   `docker compose up` sin `--build`.
 - Las interfaces de MailHog y n8n son de terceros y están en inglés.

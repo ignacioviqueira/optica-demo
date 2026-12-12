@@ -194,6 +194,13 @@ Al arrancar el contenedor `n8n`, el entrypoint importa y activa automáticamente
 JSON de `n8n/workflows/`. No hace falta configurar nada manualmente. Los correos se visualizan
 en **MailHog** (http://localhost:8025).
 
+| Flujo | Disparador | Qué hace |
+|---|---|---|
+| Pedido validado | Webhook | Correo al cliente |
+| `pedido-listo` | Webhook | Correo al cliente con el saldo a abonar |
+| Stock crítico | Webhook | Alerta a Gerencia |
+| `purga-recetas` | Programado, todos los días a las 03:00 (hora de Córdoba) | Llama a `POST /api/interno/purgar-recetas/` |
+
 ---
 
 ## Apps Django y Historias de Usuario
@@ -204,10 +211,10 @@ optica-demo/
 │   ├── cuentas/        # Autenticación y roles
 │   ├── inventario/     # Catálogo de productos y stock
 │   ├── catalogo/       # Vistas de catálogo público
-│   ├── vto/            # Prueba Virtual (VTO) — eventos de conversión
+│   ├── vto/            # Prueba Virtual (VTO) — eventos de prueba
 │   ├── pedidos/        # Pedidos, recetas, PDF de orden de trabajo
 │   ├── dashboard/      # KPIs gerenciales, gráficos, exportación CSV
-│   └── integracion/    # Webhooks hacia n8n
+│   └── integracion/    # Webhooks hacia n8n y endpoints internos
 ├── n8n/workflows/      # Flujos n8n (auto-provisionados al levantar)
 ├── templates/          # Templates HTML por app
 ├── static/             # CSS, JS, imágenes, modelos OpenCV.js
@@ -221,26 +228,26 @@ optica-demo/
 | `cuentas` | Login/registro con email, roles, bloqueo por intentos fallidos | HU-01 |
 | `inventario` | CRUD de productos, control de stock mínimo, buscador/filtros/orden/paginación, carga de imágenes por archivo y actualización masiva de precios con selección manual | HU-02 |
 | `catalogo` | Grilla de productos con filtros (marca, categoría, precio, forma, material) | HU-04, HU-05 |
-| `vto` | Prueba Virtual 2D con OpenCV.js: detección facial Haar, overlay del armazón, calibración IPD, métricas de conversión | HU-06, HU-07, HU-13 |
+| `vto` | Prueba Virtual 2D con OpenCV.js: detección facial Haar, overlay del armazón, calibración IPD, métricas de pruebas virtuales | HU-06, HU-07, HU-13 |
 | `pedidos` | Carrito → checkout (con o sin receta) → comprobante; máquina de estados; PDF de orden de trabajo | HU-03, HU-08, HU-09, HU-10, HU-11, HU-15 |
 | `dashboard` | KPIs de ventas, gráficos Chart.js, alertas de stock crítico, exportación CSV | HU-12, HU-14 |
-| `integracion` | Webhooks fire-and-forget a n8n (pedido validado, pedido listo para retirar, stock crítico) | — |
+| `integracion` | Webhooks fire-and-forget a n8n (pedido validado, pedido listo para retirar, stock crítico) y endpoint interno de purga de recetas | — |
 
 ### Funcionalidades implementadas
 
 | Funcionalidad | Descripción | HU |
 |---|---|---|
-| Autenticación | Login/registro con roles, bloqueo tras 5 intentos fallidos (15 min) | HU-01 |
+| Autenticación | Login/registro con roles, bloqueo tras 5 intentos fallidos (15 min), aviso "Todos los campos son obligatorios" si falta alguno | HU-01 |
 | Inventario | Alta/edición de armazones sin rutas a mano (forma y material con opciones fijas, marca con sugerencias y sin duplicados, imágenes del catálogo y del VTO por archivo, guardadas en `media/productos/`), edición que no pisa las ventas ni los precios cambiados mientras el formulario estaba abierto, baja lógica con confirmación, buscador y filtros por marca/forma/material/stock, orden por columna, paginación, y actualización masiva de precios por selección manual (redondeo a la centena más cercana sin ir nunca contra el ajuste, vista previa + confirmación atómica de un solo uso, historial con detalle por armazón) | HU-02 |
-| Recetas | Carga de imagen en checkout con consentimiento obligatorio, acceso protegido (dueño/Ventas/Gerencia), visualización en panel operativo y PDF, retención y purga automática | HU-03 |
+| Recetas | Carga de imagen en checkout con consentimiento obligatorio, acceso protegido (dueño/Ventas/Gerencia), visualización en panel operativo y PDF, retención y purga diaria desde n8n | HU-03 |
 | Catálogo | Grilla con filtros laterales combinables | HU-04, HU-05 |
-| **Prueba Virtual (VTO)** | OpenCV.js: detección facial Haar, overlay del armazón a escala, controles de ajuste manual | HU-06, HU-07 |
+| **Prueba Virtual (VTO)** | OpenCV.js: detección facial Haar, overlay del armazón a escala, controles de ajuste manual; solo acepta fotos JPG o PNG, al elegirlas o al arrastrarlas | HU-06, HU-07 |
 | Carrito | Gestión en `localStorage`, badge animado, persistencia entre páginas | HU-08 |
 | Checkout / Pago simulado | Creación del pedido con precios tomados siempre de la base (si cambiaron respecto del carrito, se avisa y se reconfirma), descuento de stock atómico (dos clientes no pueden comprar la última unidad), comprobante con timeline | HU-09 |
 | Panel operativo | Validar / Rechazar (repone el stock una sola vez) / Marcar Listo / Entregar; recetas adjuntas; registrar seña; alerta de pedidos demorados (pendientes de validación hace más de 12 horas, configurable con `PEDIDO_DEMORADO_HORAS`): aviso, filtro y filas resaltadas | HU-10 |
 | PDF orden de trabajo | Generado con ReportLab, incluye medidas de cada armazón, graduación, DNP y QR de verificación; un pedido "Con receta" sin esos datos completos no genera la orden y se indica qué falta | HU-11 |
 | Aviso de pedido listo | Al pasar a "Listo para Retirar" se envía un correo al cliente (n8n → MailHog) con el saldo a abonar en el local | HU-11 |
-| Dashboard gerencial | KPIs (ventas, ticket promedio, clientes nuevos, tasa de rechazo), 3 gráficos, productos más vendidos, armazones con bajo movimiento, alertas de stock, exportación CSV | HU-12, HU-14 |
+| Dashboard gerencial | KPIs (ventas, ticket promedio, clientes nuevos, tasa de rechazo), 3 gráficos, productos más vendidos, armazones con bajo movimiento, alertas de stock, exportación CSV. Solo Gerencia: Ventas y Cliente vuelven a su pantalla de inicio con un aviso | HU-12, HU-14 |
 | Métricas VTO | Tasa de conversión VTO → pedido, ranking de los 10 modelos más probados y comparación de pruebas virtuales contra unidades vendidas por modelo (también en el CSV), por período | HU-13 |
 | Historial | Cliente ve sus pedidos; Gerencia ve todos con búsqueda por email | HU-15 |
 | Volver a comprar | Desde "Mis pedidos" o el comprobante propio, agrega al carrito los armazones del pedido que sigan activos y con stock (cantidades limitadas al stock, precio actual) y avisa cuáles quedaron afuera | HU-15 |
@@ -341,8 +348,19 @@ docker compose run --rm web python manage.py purgar_recetas
 borra el archivo de `receta_imagen` del storage y elimina el registro `Receta` (esfera,
 cilindro, eje, DNP) de todo pedido Entregado/Rechazado cuyo `finalizado_en` supere la
 retención configurada. El `Pedido` y sus `DetallePedido` **se conservan** — es historial de
-venta, no un dato de salud — solo se borra lo sensible. Pensado para correrse periódicamente
-(cron/n8n) en un entorno real; en la demo se ejecuta manualmente.
+venta, no un dato de salud — solo se borra lo sensible.
+
+**Ejecución automática.** El flujo `purga-recetas` de n8n
+(`n8n/workflows/PurgaRecetas4Kd9.json`) corre todos los días a las 03:00 y llama a
+`POST /api/interno/purgar-recetas/`, que aplica la misma lógica que el comando y responde
+cuántos pedidos purgó (`{"recetas_purgadas": N}`). El endpoint no usa la sesión de ningún
+usuario: exige el encabezado `X-Token-Interno` con el valor de `TOKEN_INTERNO` (403 si falta
+o no coincide, y también si la variable está vacía). `docker-compose.yml` la define para
+`web` y `n8n` con un valor de demo; fuera de la demo hay que cambiarlo en `.env`. Para que el
+flujo pueda leerla, n8n corre con `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`.
+
+Si el equipo está apagado a las 03:00, esa corrida se saltea; la siguiente purga todo lo que
+esté vencido. El comando manual sigue disponible.
 
 ### 4. Imágenes de producto (públicas)
 
@@ -366,15 +384,15 @@ docker compose run --rm web python manage.py test
 ```
 
 ```
-Ran 444 tests — OK (0 failures, 0 errors; ~5 min)
+Ran 460 tests — OK (0 failures, 0 errors; ~5 min)
 ```
 
 | Módulo | Qué se prueba |
 |---|---|
 | `cuentas` | Login, registro, bloqueo de cuenta, redirección por rol |
 | `inventario` | CRUD, descuento/reposición de stock, filtros por forma/material, orden y paginación, marca duplicada, subida y validación de imágenes (tipo, tamaño, PNG con alfa), imágenes static vs. media, selección manual de precios (solo cambian los IDs enviados), redondeo a la centena en el sentido del ajuste, confirmación de un solo uso, edición con ventas simultáneas, galería tras subir una imagen, historial con detalle, precio de pedidos intacto, normalización de datos y seed |
-| `pedidos` | Máquina de estados, cálculo de seña, validación/rechazo, PDF, consentimiento de receta, acceso protegido a `receta_imagen`, comando `purgar_recetas`, coherencia del seed, precio tomado de la base en el checkout, pedidos demorados, medidas y datos obligatorios en la orden de trabajo, aviso de pedido listo, volver a comprar, línea de tiempo, concurrencia de stock con hilos reales (última unidad, rechazo doble, validar contra rechazar, deadlock) |
+| `pedidos` | Máquina de estados, cálculo de seña, validación/rechazo, PDF, consentimiento de receta, acceso protegido a `receta_imagen`, comando `purgar_recetas` y endpoint interno de purga, coherencia del seed, precio tomado de la base en el checkout, pedidos demorados, medidas y datos obligatorios en la orden de trabajo, aviso de pedido listo, volver a comprar, línea de tiempo, concurrencia de stock con hilos reales (última unidad, rechazo doble, validar contra rechazar, deadlock) |
 | `vto` | Registro de eventos VTO, métricas de conversión |
-| `dashboard` | KPIs, cálculo de tasa de rechazo, exportación CSV, bajo movimiento, ranking y comparación de pruebas virtuales, etiquetas de estado |
+| `dashboard` | KPIs, cálculo de tasa de rechazo, exportación CSV, redirección sin rol Gerencia, bajo movimiento, ranking y comparación de pruebas virtuales, etiquetas de estado |
 | `integracion` | Webhook fire-and-forget (timeout, error de conexión) |
 | `optica` | Middleware de páginas de error (404, 403, 500) |

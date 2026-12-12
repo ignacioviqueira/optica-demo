@@ -3,6 +3,7 @@ from datetime import timedelta
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import Client, TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from .validators import StrongPasswordValidator
@@ -219,7 +220,7 @@ class GuardaPermisoTest(TestCase):
     def test_cliente_no_puede_ver_dashboard(self):
         self.client.force_login(self.cliente)
         r = self.client.get("/dashboard/")
-        self.assertEqual(r.status_code, 403)
+        self.assertRedirects(r, "/catalogo/", fetch_redirect_response=False)
 
     def test_cliente_no_puede_ver_operativo(self):
         self.client.force_login(self.cliente)
@@ -239,7 +240,7 @@ class GuardaPermisoTest(TestCase):
     def test_ventas_no_puede_ver_dashboard(self):
         self.client.force_login(self.ventas)
         r = self.client.get("/dashboard/")
-        self.assertEqual(r.status_code, 403)
+        self.assertRedirects(r, "/pedidos/operativo/", fetch_redirect_response=False)
 
     def test_gerencia_puede_ver_dashboard(self):
         self.client.force_login(self.gerencia)
@@ -250,3 +251,34 @@ class GuardaPermisoTest(TestCase):
         self.client.force_login(self.gerencia)
         r = self.client.get("/pedidos/operativo/")
         self.assertEqual(r.status_code, 200)
+
+
+class CamposObligatoriosTest(TestCase):
+    """HU-01, criterio 4: aviso general además de los errores por campo."""
+
+    AVISO = "Todos los campos son obligatorios."
+
+    def _enviar(self, url, datos):
+        return self.client.post(reverse(url), datos)
+
+    def test_login_con_un_campo_vacio(self):
+        for datos in ({"email": "", "password": "x"}, {"email": "a@b.com", "password": ""}):
+            r = self._enviar("cuentas:login", datos)
+            self.assertContains(r, self.AVISO)
+            vacio = "email" if not datos["email"] else "password"
+            self.assertTrue(r.context["form"].has_error(vacio, "required"))
+
+    def test_registro_con_cada_campo_vacio(self):
+        completo = {
+            "email": "nuevo@b.com", "first_name": "Ana", "last_name": "Paz",
+            "password1": "Clave@segura1", "password2": "Clave@segura1",
+        }
+        for campo in completo:
+            r = self._enviar("cuentas:registro", {**completo, campo: ""})
+            self.assertContains(r, self.AVISO)
+            self.assertTrue(r.context["form"].has_error(campo, "required"), campo)
+        self.assertFalse(get_user_model().objects.exists())
+
+    def test_con_todo_completo_no_aparece(self):
+        r = self._enviar("cuentas:login", {"email": "nadie@b.com", "password": "x"})
+        self.assertNotContains(r, self.AVISO)

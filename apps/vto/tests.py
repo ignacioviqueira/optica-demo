@@ -264,6 +264,20 @@ class RegistroDePruebaEnPantallaTest(TestCase):
         self.assertIn("probados.clear()", self._funcion("cargarImagen"))
 
 
+# ── Formato de la foto (HU-06, criterio 1) ────────────────────────────────────
+
+
+class FormatoDeFotoTest(TestCase):
+    def setUp(self):
+        self.client.force_login(make_user("fmt_vto@test.com", "cliente"))
+        self.html = self.client.get(reverse("vto:index")).content.decode()
+
+    def test_selector_y_arrastre_pasan_por_la_misma_validacion_de_tipo(self):
+        self.assertIn("['image/jpeg', 'image/png'].includes(file.type)", self.html)
+        self.assertIn("Formato no compatible: subí una foto JPG o PNG.", self.html)
+        self.assertEqual(self.html.count("handleFile(file);"), 2)  # selector y arrastre
+
+
 # ── Vista HTML /vto/ ──────────────────────────────────────────────────────────
 
 

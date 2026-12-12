@@ -22,7 +22,7 @@ from django.http import HttpResponse
 from django.shortcuts import render
 from django.utils.timezone import localdate, localtime
 
-from apps.cuentas.decorators import rol_requerido
+from apps.cuentas.decorators import panel_gerencial
 from apps.inventario.models import Producto
 from apps.pedidos.models import DetallePedido, Pedido
 from apps.vto.models import EventoVTO
@@ -105,7 +105,7 @@ def _pruebas_vs_ventas(vto_qs, pedidos_activos):
     ]
 
 
-@rol_requerido("gerencia")
+@panel_gerencial
 def index(request):
     """
     Dashboard gerencial principal (HU-12, HU-13, HU-14).
@@ -255,7 +255,7 @@ def index(request):
     return render(request, "dashboard/index.html", context)
 
 
-@rol_requerido("gerencia")
+@panel_gerencial
 def export_csv(request):
     """
     Exporta pedidos del período seleccionado como CSV (HU-12).

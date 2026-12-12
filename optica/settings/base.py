@@ -111,6 +111,10 @@ RECETAS_RETENCION_MESES = config("RECETAS_RETENCION_MESES", default=12, cast=int
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Token compartido con n8n para los endpoints internos (/api/interno/). Vacío →
+# los endpoints rechazan todo.
+TOKEN_INTERNO = config("TOKEN_INTERNO", default="")
+
 # HU-10: horas tras las cuales un pedido sin validar se marca como demorado.
 PEDIDO_DEMORADO_HORAS = config("PEDIDO_DEMORADO_HORAS", default=12, cast=int)
 

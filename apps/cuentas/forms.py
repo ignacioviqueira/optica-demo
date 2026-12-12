@@ -8,7 +8,17 @@ User = get_user_model()
 _INPUT_CLASS = "form-control"
 
 
-class LoginForm(forms.Form):
+class CamposObligatoriosMixin:
+    """Si falta algún campo, suma un aviso general a los errores por campo (HU-01)."""
+
+    def clean(self):
+        cleaned = super().clean()
+        if any(self.has_error(nombre, "required") for nombre in self.fields):
+            self.add_error(None, "Todos los campos son obligatorios.")
+        return cleaned
+
+
+class LoginForm(CamposObligatoriosMixin, forms.Form):
     email = forms.EmailField(
         label="Correo electrónico",
         widget=forms.EmailInput(
@@ -21,7 +31,7 @@ class LoginForm(forms.Form):
     )
 
 
-class RegisterForm(UserCreationForm):
+class RegisterForm(CamposObligatoriosMixin, UserCreationForm):
     email = forms.EmailField(
         label="Correo electrónico",
         widget=forms.EmailInput(

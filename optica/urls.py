@@ -26,6 +26,8 @@ urlpatterns = [
     path("api/", include("apps.inventario.api_urls")),
     path("api/vto/", include("apps.vto.api_urls")),
     path("api/", include("apps.pedidos.api_urls")),
+    # Tareas programadas que dispara n8n (token compartido, sin sesión)
+    path("api/interno/", include("apps.integracion.urls")),
 ]
 
 # MEDIA_ROOT mezcla dos cosas con privacidad opuesta, por eso NO se registra

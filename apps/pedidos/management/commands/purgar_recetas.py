@@ -10,20 +10,14 @@ comercial — solo se elimina el dato sensible, tal como se informa en el texto 
 consentimiento mostrado en el checkout.
 """
 
-import datetime
-
 from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.db.models import Q
-from django.utils import timezone
 
-from apps.pedidos.models import Pedido
-
-# Aproximación de "N meses" en días, consistente con el resto del proyecto
-# (seed_demo también aproxima meses con timedelta(days=...) en vez de sumar
-# dateutil como dependencia nueva).
-_DIAS_POR_MES = 30
-
+from apps.pedidos.retencion import (
+    fecha_de_corte,
+    pedidos_con_receta_vencida,
+    purgar_recetas_vencidas,
+)
 
 class Command(BaseCommand):
     help = (
@@ -39,27 +33,13 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        meses = settings.RECETAS_RETENCION_MESES
-        cutoff = timezone.now() - datetime.timedelta(days=_DIAS_POR_MES * meses)
-
-        pedidos = (
-            Pedido.objects.filter(
-                estado__in=[Pedido.Estado.ENTREGADO, Pedido.Estado.RECHAZADO],
-                finalizado_en__isnull=False,
-                finalizado_en__lte=cutoff,
-            )
-            .filter(Q(receta__isnull=False) | (Q(receta_imagen__isnull=False) & ~Q(receta_imagen="")))
-            .select_related("receta")
-            .order_by("pk")
-        )
-
-        total = pedidos.count()
-
         if options["dry_run"]:
+            meses = settings.RECETAS_RETENCION_MESES
+            pedidos = pedidos_con_receta_vencida()
             self.stdout.write(
                 self.style.WARNING(
-                    f"[dry-run] {total} pedido(s) con receta vencida "
-                    f"(> {meses} mes(es) desde finalizado_en, corte: {cutoff:%d/%m/%Y})."
+                    f"[dry-run] {pedidos.count()} pedido(s) con receta vencida "
+                    f"(> {meses} mes(es) desde finalizado_en, corte: {fecha_de_corte():%d/%m/%Y})."
                 )
             )
             for pedido in pedidos:
@@ -69,15 +49,5 @@ class Command(BaseCommand):
                 )
             return
 
-        purgados = 0
-        for pedido in pedidos:
-            if pedido.receta_imagen:
-                pedido.receta_imagen.delete(save=False)
-            receta = pedido.receta
-            pedido.receta = None
-            pedido.save(update_fields=["receta", "receta_imagen"])
-            if receta is not None:
-                receta.delete()
-            purgados += 1
-
+        purgados = purgar_recetas_vencidas()
         self.stdout.write(self.style.SUCCESS(f"✓ {purgados} pedido(s) purgado(s)."))

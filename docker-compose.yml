@@ -32,6 +32,8 @@ services:
     environment:
       DJANGO_SETTINGS_MODULE: optica.settings.dev
       N8N_WEBHOOK_BASE: "http://n8n:5678/webhook"
+      # Compartido con n8n para las tareas programadas (/api/interno/)
+      TOKEN_INTERNO: ${TOKEN_INTERNO:-optica-demo-interno}
       # Email → MailHog (SMTP interno en puerto 1025)
       EMAIL_BACKEND: "django.core.mail.backends.smtp.EmailBackend"
       EMAIL_HOST: "mailhog"
@@ -55,6 +57,9 @@ services:
       - N8N_BASIC_AUTH_ACTIVE=false
       - GENERIC_TIMEZONE=America/Argentina/Cordoba
       - N8N_LOG_LEVEL=info
+      - TOKEN_INTERNO=${TOKEN_INTERNO:-optica-demo-interno}
+      # Los workflows leen TOKEN_INTERNO con $env (n8n lo bloquea por defecto)
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
       # Clave estable para que los credentials sobrevivan reinicios del volumen
       - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:-optica-demo-n8n-2024}
     # Bootstrap: importa workflows/credentials y luego arranca n8n

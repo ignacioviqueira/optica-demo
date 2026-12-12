@@ -794,9 +794,9 @@ function drawOverlay(ctx) {
 // ── Carga de imagen ───────────────────────────────────────────────────────────
 
 function handleFile(file) {
-  const ext = file.name.split('.').pop().toLowerCase();
-  if (!['jpg', 'jpeg', 'png'].includes(ext)) {
-    setAlerta('Solo se aceptan imágenes JPG o PNG.', 'warning');
+  // Vale para el selector y para arrastrar y soltar (HU-06)
+  if (!['image/jpeg', 'image/png'].includes(file.type)) {
+    setAlerta('Formato no compatible: subí una foto JPG o PNG.', 'warning');
     return;
   }
   cargarImagen(URL.createObjectURL(file));

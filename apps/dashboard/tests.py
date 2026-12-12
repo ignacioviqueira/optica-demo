@@ -50,12 +50,12 @@ class DashboardAccessTest(TestCase):
     def test_dashboard_bloquea_cliente(self):
         self.c.force_login(self.cliente)
         r = self.c.get(reverse("dashboard:index"))
-        self.assertEqual(r.status_code, 403)
+        self.assertRedirects(r, reverse("catalogo:index"), fetch_redirect_response=False)
 
     def test_dashboard_bloquea_ventas(self):
         self.c.force_login(self.ventas)
         r = self.c.get(reverse("dashboard:index"))
-        self.assertEqual(r.status_code, 403)
+        self.assertRedirects(r, reverse("pedidos:operativo"), fetch_redirect_response=False)
 
     def test_dashboard_requiere_autenticacion(self):
         r = self.c.get(reverse("dashboard:index"))
@@ -232,7 +232,7 @@ class DashboardExportCSVTest(TestCase):
     def test_export_bloquea_cliente(self):
         self.c.force_login(self.cliente)
         r = self.c.get(reverse("dashboard:export_csv"))
-        self.assertEqual(r.status_code, 403)
+        self.assertRedirects(r, reverse("catalogo:index"), fetch_redirect_response=False)
 
     def test_export_contiene_datos_del_pedido(self):
         self.c.force_login(self.gerencia)

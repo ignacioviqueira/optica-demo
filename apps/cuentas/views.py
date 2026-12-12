@@ -27,7 +27,7 @@ BLOQUEO_MINUTOS = 15
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
-def _redirigir_por_rol(user):
+def redirigir_por_rol(user):
     if user.rol == User.Rol.GERENCIA:
         return redirect("dashboard:index")
     if user.rol == User.Rol.VENTAS:
@@ -49,7 +49,7 @@ def login_view(request):
     4. Contraseña incorrecta → incrementa contador; al llegar a MAX_INTENTOS aplica el bloqueo.
     """
     if request.user.is_authenticated:
-        return _redirigir_por_rol(request.user)
+        return redirigir_por_rol(request.user)
 
     form = LoginForm(request.POST or None)
 
@@ -88,7 +88,7 @@ def login_view(request):
             next_url = request.GET.get("next")
             if next_url:
                 return redirect(next_url)
-            return _redirigir_por_rol(auth_user)
+            return redirigir_por_rol(auth_user)
 
         # Contraseña incorrecta
         user.failed_login_attempts += 1
@@ -120,7 +120,7 @@ def registro_view(request):
     a RegisterForm; tras el registro hace login automático y redirige al catálogo.
     """
     if request.user.is_authenticated:
-        return _redirigir_por_rol(request.user)
+        return redirigir_por_rol(request.user)
 
     form = RegisterForm(request.POST or None)
 

@@ -136,3 +136,25 @@ class EtiquetasDeEstadoTest(Base):
             pagina = self.client.get(reverse("dashboard:index")).content.decode()
             recientes = pagina.split('id="recientes"')[1]
             self.assertRegex(recientes, rf'class="badge badge-estado[^"]*">{etiqueta}</span>', estado)
+
+
+class AccesoSinRolGerenciaTest(TestCase):
+    """HU-12, criterio 4: Ventas y Cliente vuelven a su inicio con un aviso."""
+
+    AVISO = "No tenés permisos para acceder al panel gerencial."
+
+    def test_redirige_al_inicio_de_cada_rol_con_el_mensaje(self):
+        for rol, destino in (("ventas", "pedidos:operativo"), ("cliente", "catalogo:index")):
+            user = User.objects.create_user(
+                email=f"{rol}@acc.com", username=rol, password="Test@123", rol=rol
+            )
+            self.client.force_login(user)
+            for url in ("dashboard:index", "dashboard:export_csv"):
+                r = self.client.get(reverse(url), follow=True)
+                self.assertRedirects(r, reverse(destino))
+                self.assertContains(r, self.AVISO)
+
+    def test_sin_sesion_va_al_login(self):
+        for url in ("dashboard:index", "dashboard:export_csv"):
+            r = self.client.get(reverse(url))
+            self.assertTrue(r.url.startswith("/cuentas/login/"))

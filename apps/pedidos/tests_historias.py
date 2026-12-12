@@ -14,7 +14,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -313,3 +313,67 @@ class LineaDeTiempoTest(Base):
             self.assertEqual(pagina.count("Receta vencida"), 1)
             self.assertNotIn('class="pt-label"', pagina)
             self.assertNotIn("¡Pedido registrado!", pagina)
+
+
+# ── Retención: purga programada desde n8n ───────────────────────────────────
+
+
+@override_settings(TOKEN_INTERNO="secreto-de-prueba", RECETAS_RETENCION_MESES=12)
+class PurgaInternaTest(Base):
+    URL = "/api/interno/purgar-recetas/"
+
+    def setUp(self):
+        super().setUp()
+        hace = lambda meses: timezone.now() - datetime.timedelta(days=30 * meses)
+        datos = {"estado": "entregado", "tipo_lente": "con_receta"}
+        self.vencido = self.pedido(receta=self.receta(), finalizado_en=hace(13), **datos)
+        self.vigente = self.pedido(receta=self.receta(), finalizado_en=hace(2), **datos)
+
+    def _post(self, **extra):
+        return self.client.post(self.URL, **extra)
+
+    def _nada_se_borro(self):
+        self.assertEqual(Receta.objects.count(), 2)
+
+    def test_la_url_es_la_publicada(self):
+        self.assertEqual(reverse("integracion:purgar_recetas"), self.URL)
+
+    def test_sin_token_o_con_otro_devuelve_403_y_no_borra(self):
+        self.assertEqual(self._post().status_code, 403)
+        self.assertEqual(self._post(HTTP_X_TOKEN_INTERNO="otro").status_code, 403)
+        self._nada_se_borro()
+
+    def test_una_sesion_de_usuario_no_alcanza(self):
+        self.client.force_login(self.gerencia)
+        self.assertEqual(self._post().status_code, 403)
+        self._nada_se_borro()
+
+    @override_settings(TOKEN_INTERNO="")
+    def test_sin_token_configurado_rechaza_todo(self):
+        self.assertEqual(self._post(HTTP_X_TOKEN_INTERNO="").status_code, 403)
+        self._nada_se_borro()
+
+    def test_solo_acepta_post(self):
+        r = self.client.get(self.URL, HTTP_X_TOKEN_INTERNO="secreto-de-prueba")
+        self.assertEqual(r.status_code, 405)
+        self._nada_se_borro()
+
+    def test_con_token_purga_solo_lo_vencido(self):
+        # Como n8n: sin sesión y sin token CSRF.
+        cliente = Client(enforce_csrf_checks=True)
+        r = cliente.post(self.URL, HTTP_X_TOKEN_INTERNO="secreto-de-prueba")
+        self.assertEqual(r.json(), {"recetas_purgadas": 1})
+        self.vencido.refresh_from_db()
+        self.vigente.refresh_from_db()
+        self.assertIsNone(self.vencido.receta)
+        self.assertIsNotNone(self.vigente.receta)
+        self.assertEqual(self._post(HTTP_X_TOKEN_INTERNO="secreto-de-prueba").json(), {"recetas_purgadas": 0})
+
+    def test_el_workflow_programado_llama_al_endpoint_a_las_3(self):
+        ruta = Path(settings.BASE_DIR, "n8n", "workflows", "PurgaRecetas4Kd9.json")
+        flujo = json.loads(ruta.read_text(encoding="utf-8"))
+        self.assertEqual(flujo["id"], ruta.stem)
+        horario, llamada = flujo["nodes"]
+        self.assertEqual(horario["parameters"]["rule"]["interval"][0]["triggerAtHour"], 3)
+        self.assertTrue(llamada["parameters"]["url"].endswith(self.URL))
+        self.assertEqual(llamada["parameters"]["method"], "POST")
