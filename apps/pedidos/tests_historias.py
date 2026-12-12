@@ -22,6 +22,7 @@ from apps.integracion.webhooks import notificar_pedido_listo
 from apps.inventario.models import Categoria, Producto
 
 from .models import DetallePedido, Pedido, Receta
+from .pdf_utils import generar_orden_trabajo
 
 User = get_user_model()
 
@@ -143,6 +144,12 @@ class OrdenDeTrabajoTest(Base):
         for texto in (b"Medidas", b"52-18-140", b"55-17-145"):
             self.assertIn(texto, r.content)
 
+    def test_importes_y_fecha_con_el_formato_del_sistema(self):
+        r = self._pdf(self.pedido((self.prod, 2), tipo_lente="con_receta", receta=self.receta()))
+        for texto in (b"$10.000", b"$20.000", b"15/01/2026"):
+            self.assertIn(texto, r.content)
+        self.assertNotIn(b"10,000", r.content)
+
     def test_con_receta_completa_se_genera_aunque_haya_valores_en_cero(self):
         r = self._pdf(self.pedido(tipo_lente="con_receta", receta=self.receta()))
         self.assertEqual(r.status_code, 200)
@@ -160,6 +167,36 @@ class OrdenDeTrabajoTest(Base):
         r = self._pdf(self.pedido(tipo_lente="con_receta", receta=receta))
         self.assertEqual(r.status_code, 302)
         self.assertIn("(esfera OI, cilindro OI, eje OI).", self.mensajes(r)[0])
+
+
+    def test_sin_receta_dice_el_tipo_de_lente_y_que_no_la_requiere(self):
+        for tipo in Pedido.TipoLente:
+            if tipo == Pedido.TipoLente.CON_RECETA:
+                continue
+            with self.subTest(tipo=tipo):
+                r = self._pdf(self.pedido(tipo_lente=tipo))
+                self.assertIn(tipo.label.split("(")[0].strip().split(" de ")[0].encode(), r.content)
+                self.assertIn(b"no requiere receta de graduaci", r.content)
+                self.assertNotIn(b"ATENCION", r.content)
+                self.assertNotIn(b"anonimizada", r.content)
+
+    def test_purgado_genera_la_orden_con_el_aviso_de_anonimizada(self):
+        pedido = self.pedido(
+            tipo_lente="con_receta", estado="entregado", receta_anonimizada_en=timezone.now()
+        )
+        r = self._pdf(pedido)
+        self.assertEqual(r["Content-Type"], "application/pdf")
+        self.assertIn(b"Receta anonimizada por pol", r.content)
+        for texto in (b"ATENCION", b"no requiere receta", b"Esfera"):
+            self.assertNotIn(texto, r.content)
+        self.assertIn(b"52-18-140", r.content)
+
+    def test_el_aviso_de_receta_faltante_es_solo_para_con_receta(self):
+        # La vista no deja generar la orden sin datos: se prueba el generador.
+        with patch("reportlab.rl_config.pageCompression", 0):
+            pdf = generar_orden_trabajo(self.pedido(tipo_lente="con_receta"))
+        self.assertIn(b"ATENCION: Receta no digitalizada", pdf)
+        self.assertNotIn(b"no requiere receta", pdf)
 
 
 # ── HU-11: aviso de "listo para retirar" ────────────────────────────────────

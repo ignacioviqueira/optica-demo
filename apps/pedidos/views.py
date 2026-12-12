@@ -411,13 +411,9 @@ def orden_trabajo_pdf(request, pedido_id):
         Pedido.objects.select_related("usuario", "receta").prefetch_related("detalles__producto"),
         pk=pedido_id,
     )
-    if pedido.receta_anonimizada_en:
-        messages.error(
-            request,
-            "No se puede generar la orden de trabajo. Receta anonimizada por política de retención.",
-        )
-        return redirect("pedidos:pedido_detalle", pedido_id=pedido.pk)
-    faltan = pedido.datos_receta_faltantes
+    # En un pedido purgado (entregado o rechazado) los datos ya no están y no se piden:
+    # la orden se emite con el aviso de anonimización
+    faltan = [] if pedido.receta_anonimizada_en else pedido.datos_receta_faltantes
     if faltan:
         messages.error(
             request,

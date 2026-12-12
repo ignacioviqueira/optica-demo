@@ -1179,11 +1179,6 @@ class PurgarRecetasCommandTest(TestCase):
         self.assertContains(respuesta, aviso)
         self.assertNotContains(respuesta, "no adjuntó")
         self.assertContains(self.client.get(detalle(sin_receta)), "no adjuntó datos ni imagen")
-        respuesta = self.client.get(
-            reverse("pedidos:orden_trabajo_pdf", args=[pedido.pk]), follow=True
-        )
-        self.assertContains(respuesta, aviso)
-        self.assertNotContains(respuesta, "faltan datos")
 
     def test_de_la_fecha_de_emision_queda_solo_el_anio(self):
         hace_13_meses = timezone.now() - datetime.timedelta(days=30 * 13)

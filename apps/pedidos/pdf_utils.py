@@ -21,6 +21,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from apps.inventario.templatetags.inventario_extras import precio_ar
+
 
 def _qr_image(data: str, size: int = 110) -> Image:
     """
@@ -49,8 +51,9 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
       - Encabezado con número de pedido, fecha y QR de verificación.
       - Datos del cliente.
       - Tabla de productos con medidas del armazón, precios unitarios y total.
-      - Tabla de prescripción óptica (OD, OI, DNP) si está digitalizada,
-        o aviso de receta física pendiente.
+      - Tabla de prescripción óptica (OD, OI, DNP) si está digitalizada. Si no,
+        según el caso: receta anonimizada, tipo de lente que no la requiere,
+        enlace a la imagen o aviso de receta faltante.
       - Cuadro de observaciones técnicas en blanco (para anotaciones del óptico).
       - Líneas de firma para técnico y control de calidad.
 
@@ -122,7 +125,7 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
             "",
         ],
     ]
-    header_tbl = Table(header_data, colWidths=[12 * cm, 4 * cm])
+    header_tbl = Table(header_data, colWidths=[12.5 * cm, 4 * cm])
     header_tbl.setStyle(
         TableStyle(
             [
@@ -145,7 +148,7 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
         [Paragraph("<b>Nombre:</b>", label), Paragraph(nombre, body)],
         [Paragraph("<b>Email:</b>", label), Paragraph(cliente.email, body)],
     ]
-    tbl = Table(cliente_data, colWidths=[3.5 * cm, 12.5 * cm])
+    tbl = Table(cliente_data, colWidths=[3.5 * cm, 13 * cm])
     tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
     elements.append(tbl)
 
@@ -169,8 +172,8 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
                 Paragraph(d.producto.marca, body),
                 Paragraph(d.producto.medidas or "—", body),
                 Paragraph(str(d.cantidad), body),
-                Paragraph(f"${d.precio_unitario:,.2f}", body),
-                Paragraph(f"${d.subtotal:,.2f}", body),
+                Paragraph(f"${precio_ar(d.precio_unitario)}", body),
+                Paragraph(f"${precio_ar(d.subtotal)}", body),
             ]
         )
     # Total row
@@ -181,11 +184,11 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
             Paragraph("", body),
             Paragraph("", body),
             Paragraph("<b>TOTAL:</b>", ParagraphStyle("bold_right", parent=body, alignment=2)),
-            Paragraph(f"<b>${pedido.total:,.2f}</b>", body),
+            Paragraph(f"<b>${precio_ar(pedido.total)}</b>", body),
         ]
     )
 
-    prod_tbl = Table(prod_rows, colWidths=[4 * cm, 2.6 * cm, 3.2 * cm, 1.2 * cm, 2.5 * cm, 2.5 * cm])
+    prod_tbl = Table(prod_rows, colWidths=[3.7 * cm, 2.2 * cm, 3.9 * cm, 1.3 * cm, 2.7 * cm, 2.7 * cm])
     prod_tbl.setStyle(
         TableStyle(
             [
@@ -234,11 +237,11 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
                 Paragraph("DNP", body),
                 Paragraph(f"{receta.dnp} mm", body),
                 Paragraph("Fecha emis.", body),
-                Paragraph(str(receta.fecha_emision), body),
+                Paragraph(receta.fecha_emision.strftime("%d/%m/%Y"), body),
             ]
         )
 
-        rx_tbl = Table(rx_data, colWidths=[2.5 * cm, 4 * cm, 4 * cm, 5.5 * cm])
+        rx_tbl = Table(rx_data, colWidths=[2.5 * cm, 4.3 * cm, 4.3 * cm, 5.4 * cm])
         rx_tbl.setStyle(
             TableStyle(
                 [
@@ -255,6 +258,8 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
             )
         )
         elements.append(rx_tbl)
+    elif pedido.receta_anonimizada_en:
+        elements.append(Paragraph("Receta anonimizada por política de retención.", body))
     elif receta_imagen_url:
         elements.append(
             Paragraph(
@@ -263,20 +268,28 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
                 ParagraphStyle("warn", parent=body, textColor=colors.HexColor("#1a73e8")),
             )
         )
-    else:
+    elif pedido.tipo_lente and pedido.tipo_lente != pedido.TipoLente.CON_RECETA:
+        elements.append(
+            Paragraph(
+                f"{pedido.get_tipo_lente_display()} — no requiere receta de graduación.", body
+            )
+        )
+    elif pedido.tipo_lente == pedido.TipoLente.CON_RECETA:
         elements.append(
             Paragraph(
                 "ATENCION: Receta no digitalizada. Adjuntar receta fisica al pedido.",
                 ParagraphStyle("warn", parent=body, textColor=colors.HexColor("#c0392b")),
             )
         )
+    else:  # pedido sin tipo de lente cargado: mismo texto que el detalle
+        elements.append(Paragraph("El cliente no adjuntó receta.", body))
 
     # ── Observaciones técnicas ───────────────────────────────────────────────
     elements.append(Spacer(1, 0.4 * cm))
     elements.append(Paragraph("OBSERVACIONES TÉCNICAS", h2))
     obs_tbl = Table(
         [[""]],
-        colWidths=[16 * cm],
+        colWidths=[16.5 * cm],
         rowHeights=[2.5 * cm],
     )
     obs_tbl.setStyle(
@@ -301,7 +314,7 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
             Paragraph("Control de Calidad", center),
         ],
     ]
-    firma_tbl = Table(firma_data, colWidths=[8 * cm, 8 * cm])
+    firma_tbl = Table(firma_data, colWidths=[8.25 * cm, 8.25 * cm])
     elements.append(firma_tbl)
 
     doc.build(elements)
