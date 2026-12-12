@@ -67,9 +67,10 @@ def login_view(request):
         # Bloqueo vigente
         if user.is_locked:
             mins = ceil((user.locked_until - timezone.now()).total_seconds() / 60)
+            unidad = "minuto" if mins == 1 else "minutos"
             form.add_error(
                 None,
-                f"Cuenta bloqueada temporalmente. Intente nuevamente en {mins} minuto(s).",
+                f"Cuenta bloqueada temporalmente. Intentá de nuevo en {mins} {unidad}.",
             )
             return render(request, "cuentas/login.html", {"form": form})
 

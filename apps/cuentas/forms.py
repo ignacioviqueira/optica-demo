@@ -49,6 +49,11 @@ class RegisterForm(CamposObligatoriosMixin, UserCreationForm):
         widget=forms.TextInput(attrs={"class": _INPUT_CLASS}),
     )
 
+    error_messages = {
+        **UserCreationForm.error_messages,
+        "password_mismatch": "Las contraseñas no coinciden.",
+    }
+
     class Meta:
         model = User
         fields = ("email", "first_name", "last_name", "password1", "password2")

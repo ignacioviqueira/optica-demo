@@ -534,9 +534,10 @@ function renderProductos(productos) {
 
     clone.querySelector(".precio-producto").textContent = formatPrecio(p.precio);
 
-    // Botón VTO — solo armazones
+    // Botón VTO — solo armazones con imagen para la prueba virtual
+    const tieneVto = esArmazon && Boolean(p.imagen_vto_url);
     const btnVto = clone.querySelector(".btn-vto");
-    if (esArmazon) {
+    if (tieneVto) {
       btnVto.href = `/vto/?producto=${p.id}`;
       btnVto.classList.remove("d-none");
     } else {
@@ -560,7 +561,7 @@ function renderProductos(productos) {
         btnCarrito.dataset.precio = p.precio;
       }
       // Si no hay botón VTO, el carrito ocupa todo el ancho
-      if (!esArmazon) btnCarrito.classList.add("w-100");
+      if (!tieneVto) btnCarrito.classList.add("w-100");
     }
 
     grilla.appendChild(clone);

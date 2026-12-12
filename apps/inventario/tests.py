@@ -1381,7 +1381,7 @@ class ActualizarPreciosTest(TestCase):
     def test_mensaje_en_singular_conserva_el_formato(self):
         self._confirmar(self._ids(self.a1))
         r = self.client.get(reverse("inventario:lista"))
-        self.assertContains(r, "Se actualizaron 1 precios.")
+        self.assertContains(r, "Se actualizó 1 precio.")
 
     # ── validaciones en el servidor ───────────────────────────────────────
 
@@ -1686,3 +1686,15 @@ class GaleriaTrasSubirImagenTest(MediaTestCase):
         self.assertContains(r, "/media/productos/nueva")
         for vieja in ("viejo_1.png", "viejo_2.png", "viejo_3.png"):
             self.assertNotContains(r, vieja)
+
+
+# ── Mensaje de stock negativo ─────────────────────────────────────────────────
+
+
+class StockNegativoTest(TestCase):
+    def test_stock_actual_y_minimo_negativos(self):
+        from .forms import ProductoForm
+
+        form = ProductoForm(data={"stock_actual": "-1", "stock_minimo": "-1"})
+        for campo in ("stock_actual", "stock_minimo"):
+            self.assertEqual(form.errors[campo], ["El stock no puede ser negativo."])

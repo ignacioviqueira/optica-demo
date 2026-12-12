@@ -89,6 +89,7 @@ class DetalleViewTest(TestCase):
             stock_actual=8,
             stock_minimo=3,
             categoria=self.cat_arm,
+            imagen_vto="vto/frames/prueba.png",
         )
         self.cristal = Producto.objects.create(
             nombre="Varilux",

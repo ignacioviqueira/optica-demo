@@ -385,7 +385,8 @@ def actualizar_precios(request):
                     for fila in filas
                 ]
             )
-        messages.success(request, f"Se actualizaron {len(filas)} precios.")
+        n = len(filas)
+        messages.success(request, "Se actualizó 1 precio." if n == 1 else f"Se actualizaron {n} precios.")
         return redirect("inventario:lista")
 
     contexto["vista_previa"] = True

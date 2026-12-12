@@ -92,6 +92,10 @@ class ProductoForm(forms.ModelForm):
             ),
             "activo": forms.CheckboxInput(attrs={"class": _CHECK}),
         }
+        error_messages = {
+            campo: {"min_value": "El stock no puede ser negativo."}
+            for campo in ("stock_actual", "stock_minimo")
+        }
         labels = {
             "nombre": "Nombre del producto",
             "stock_actual": "Stock actual",

@@ -48,6 +48,8 @@ def index(request):
         .select_related("categoria")
         .order_by("marca", "nombre")
     )
+    # Sin imagen para superponer no hay nada que probar
+    armazones = [a for a in armazones if a.imagen_vto_url]
 
     return render(
         request,

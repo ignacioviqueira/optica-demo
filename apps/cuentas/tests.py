@@ -306,3 +306,31 @@ class CamposObligatoriosTest(TestCase):
     def test_con_todo_completo_no_aparece(self):
         r = self._enviar("cuentas:login", {"email": "nadie@b.com", "password": "x"})
         self.assertNotContains(r, self.AVISO)
+
+
+# ── Mensajes en voseo ─────────────────────────────────────────────────────────
+
+
+class MensajesEnVoseoTest(TestCase):
+    def _bloqueado(self, segundos):
+        user = make_user("voseo@test.com", User.Rol.CLIENTE)
+        user.locked_until = timezone.now() + timedelta(seconds=segundos)
+        user.save()
+        return self.client.post(LOGIN_URL, {"email": user.email, "password": "Test@1234"})
+
+    def test_bloqueo_en_plural(self):
+        self.assertContains(self._bloqueado(15 * 60), "Intentá de nuevo en 15 minutos.")
+
+    def test_bloqueo_en_singular(self):
+        self.assertContains(self._bloqueado(30), "Intentá de nuevo en 1 minuto.")
+
+    def test_contrasenas_distintas_en_el_registro(self):
+        r = self.client.post(
+            reverse("cuentas:registro"),
+            {
+                "email": "nuevo@test.com", "first_name": "Ana", "last_name": "Paz",
+                "password1": "Test@1234", "password2": "Otra@1234",
+            },
+        )
+        self.assertContains(r, "Las contraseñas no coinciden.")
+        self.assertNotContains(r, "entre si")

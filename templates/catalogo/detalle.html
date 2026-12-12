@@ -285,7 +285,7 @@
 
     <!-- Acciones -->
     <div class="pd-actions">
-      {% if es_armazon %}
+      {% if es_armazon and producto.imagen_vto_url %}
       <a href="/vto/?producto={{ producto.pk }}"
          class="btn btn-outline-primary btn-lg">
         👓 Prueba Virtual

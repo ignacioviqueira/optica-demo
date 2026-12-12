@@ -286,6 +286,8 @@ class VTOViewTest(TestCase):
         self.cat = Categoria.objects.create(nombre="Armazones")
         self.cliente = make_user("c_vto@test.com", "cliente")
         self.prod = make_producto(self.cat)
+        self.prod.imagen_vto = "vto/frames/prueba.png"
+        self.prod.save()
         self.client = Client()
 
     def test_vto_accesible_para_cliente(self):
@@ -355,7 +357,39 @@ class VTOViewTest(TestCase):
 
         cat_cristales = Cat.objects.create(nombre="Cristales")
         cristal = make_producto(cat_cristales, nombre="Varilux VTO")
+        cristal.imagen_vto = "vto/frames/prueba.png"
+        cristal.save()
         self.client.force_login(self.cliente)
         r = self.client.get(reverse("vto:index"))
         ids = [a.id for a in r.context["armazones"]]
         self.assertNotIn(cristal.pk, ids)
+
+
+# ── Productos sin imagen para la prueba virtual ───────────────────────────────
+
+
+class SinImagenVtoTest(TestCase):
+    def setUp(self):
+        cat = Categoria.objects.create(nombre="Armazones")
+        datos = {"marca": "M", "categoria": cat, "precio": 1000, "stock_actual": 3}
+        self.con = Producto.objects.create(nombre="Con foto", imagen_vto="vto/x.png", **datos)
+        self.sin = Producto.objects.create(nombre="Sin foto", **datos)
+        self.client.force_login(
+            get_user_model().objects.create_user(
+                email="c@vto.com", username="cvto", password="Test@1234", rol="cliente"
+            )
+        )
+
+    def test_el_probador_no_lo_lista(self):
+        r = self.client.get(reverse("vto:index"))
+        self.assertEqual([a.pk for a in r.context["armazones"]], [self.con.pk])
+
+    def test_el_detalle_no_ofrece_prueba_virtual(self):
+        con = self.client.get(reverse("catalogo:detalle", args=[self.con.pk]))
+        sin = self.client.get(reverse("catalogo:detalle", args=[self.sin.pk]))
+        self.assertContains(con, f"/vto/?producto={self.con.pk}")
+        self.assertNotContains(sin, "/vto/?producto=")
+
+    def test_la_grilla_del_catalogo_mira_la_imagen(self):
+        r = self.client.get(reverse("catalogo:index"))
+        self.assertContains(r, "esArmazon && Boolean(p.imagen_vto_url)")
