@@ -14,6 +14,7 @@ from reportlab.lib.units import cm
 from reportlab.platypus import (
     HRFlowable,
     Image,
+    KeepTogether,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -43,22 +44,24 @@ def _qr_image(data: str, size: int = 110) -> Image:
     return Image(buf, width=size, height=size)
 
 
-def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes:
+def generar_orden_trabajo(
+    pedido, pedido_url: str, receta_imagen_url: str | None = None
+) -> bytes:
     """
     Genera el PDF de la Orden de Trabajo Técnica para un Pedido (HU-11).
 
     El PDF contiene:
-      - Encabezado con número de pedido, fecha y QR de verificación.
+      - Encabezado con número de pedido, fecha y QR para abrirlo en el sistema.
       - Datos del cliente.
       - Tabla de productos con medidas del armazón, precios unitarios y total.
       - Tabla de prescripción óptica (OD, OI, DNP) si está digitalizada. Si no,
         según el caso: receta anonimizada, tipo de lente que no la requiere,
         enlace a la imagen o aviso de receta faltante.
-      - Cuadro de observaciones técnicas en blanco (para anotaciones del óptico).
+      - Control de taller: renglones para completar a mano (armado y control final).
       - Líneas de firma para técnico y control de calidad.
 
-    El QR codifica "OPTICA-DEMO|PEDIDO#<n>|<email>" para identificar el pedido
-    sin ambigüedad si se escanea el papel en el laboratorio.
+    El QR codifica solo `pedido_url`, la URL absoluta del detalle en el panel
+    operativo: no lleva datos personales y abrirla exige sesión de Ventas o Gerencia.
 
     Devuelve los bytes del PDF listo para servir como HttpResponse.
     """
@@ -108,30 +111,24 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
     from django.utils.timezone import localtime
 
     fecha_str = localtime(pedido.fecha).strftime("%d/%m/%Y %H:%M")
-    qr_data = f"OPTICA-DEMO|PEDIDO#{pedido.pk}|{pedido.usuario.email}"
-    qr_img = _qr_image(qr_data, size=90)
+    qr_img = _qr_image(pedido_url, size=76)
 
-    header_data = [
-        [
-            Paragraph(f"<b>N° de Pedido:</b> #{pedido.pk:05d}", body),
-            qr_img,
-        ],
-        [
-            Paragraph(f"<b>Fecha:</b> {fecha_str}", body),
-            Paragraph("<font size='7'>Escanear para verificar</font>", center),
-        ],
-        [
-            Paragraph(f"<b>Estado:</b> {pedido.get_estado_display()}", body),
-            "",
-        ],
+    leyenda = Paragraph(
+        "Escaneá para abrir el pedido en el sistema (requiere sesión de Ventas o Gerencia).",
+        ParagraphStyle("qr", parent=center, fontSize=7, leading=8.5),
+    )
+    datos = [
+        Paragraph(f"<b>N° de Pedido:</b> #{pedido.pk:05d}", body),
+        Paragraph(f"<b>Fecha:</b> {fecha_str}", body),
+        Paragraph(f"<b>Estado:</b> {pedido.get_estado_display()}", body),
     ]
-    header_tbl = Table(header_data, colWidths=[12.5 * cm, 4 * cm])
+    header_data = [[datos, [qr_img, leyenda]]]
+    header_tbl = Table(header_data, colWidths=[11.5 * cm, 5 * cm])
     header_tbl.setStyle(
         TableStyle(
             [
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("SPAN", (1, 0), (1, 2)),
-                ("ALIGN", (1, 0), (1, 2), "CENTER"),
+                ("ALIGN", (1, 0), (1, 0), "CENTER"),
             ]
         )
     )
@@ -288,26 +285,31 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
     for nota in pedido.notas_sin_receta:
         elements.append(Paragraph(nota, body))
 
-    # ── Observaciones técnicas ───────────────────────────────────────────────
-    elements.append(Spacer(1, 0.4 * cm))
-    elements.append(Paragraph("OBSERVACIONES TÉCNICAS", h2))
-    obs_tbl = Table(
-        [[""]],
-        colWidths=[16.5 * cm],
-        rowHeights=[2.5 * cm],
+    # ── Control de taller ────────────────────────────────────────────────────
+    casillas = "[&nbsp;&nbsp;&nbsp;] OK &nbsp;&nbsp;&nbsp; [&nbsp;&nbsp;&nbsp;] Observado"
+    control_tbl = Table(
+        [
+            [Paragraph("<b>Armado por:</b>", body), ""],
+            [Paragraph("<b>Fecha de armado:</b>", body), ""],
+            [Paragraph("<b>Control final:</b>", body), Paragraph(casillas, body)],
+            [Paragraph("<b>Observaciones:</b>", body), ""],
+            ["", ""],
+        ],
+        colWidths=[3.8 * cm, 12.7 * cm],
+        rowHeights=[0.65 * cm] * 5,
     )
-    obs_tbl.setStyle(
+    control_tbl.setStyle(
         TableStyle(
             [
-                ("BOX", (0, 0), (-1, -1), 0.5, colors.grey),
-                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fafafa")),
+                ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
+                # Renglones para escribir: "Control final" lleva casillas en su lugar
+                ("LINEBELOW", (1, 0), (1, 1), 0.5, colors.grey),
+                ("LINEBELOW", (1, 3), (1, 3), 0.5, colors.grey),
+                ("LINEBELOW", (0, 4), (-1, -1), 0.5, colors.grey),
             ]
         )
     )
-    elements.append(obs_tbl)
-
     # ── Firma ────────────────────────────────────────────────────────────────
-    elements.append(Spacer(1, 0.8 * cm))
     firma_data = [
         [
             Paragraph("_______________________", center),
@@ -319,7 +321,17 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
         ],
     ]
     firma_tbl = Table(firma_data, colWidths=[8.25 * cm, 8.25 * cm])
-    elements.append(firma_tbl)
+    # Ni el título ni las firmas pueden quedar solos en otra página
+    elements.append(
+        KeepTogether(
+            [
+                Paragraph("CONTROL DE TALLER (completar a mano)", h2),
+                control_tbl,
+                Spacer(1, 0.6 * cm),
+                firma_tbl,
+            ]
+        )
+    )
 
     doc.build(elements)
     buf.seek(0)

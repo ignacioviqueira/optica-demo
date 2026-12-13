@@ -427,7 +427,7 @@ def orden_trabajo_pdf(request, pedido_id):
     """
     Genera y sirve el PDF de la Orden de Trabajo Técnica (HU-11).
     Solo accesible para Gerencia porque contiene la prescripción completa del cliente.
-    El PDF incluye encabezado, datos del cliente, productos, receta y QR de verificación.
+    El PDF incluye encabezado, datos del cliente, productos, receta y un QR que abre el pedido en el sistema.
     """
     pedido = get_object_or_404(
         Pedido.objects.select_related("usuario", "receta").prefetch_related("detalles__producto"),
@@ -450,7 +450,13 @@ def orden_trabajo_pdf(request, pedido_id):
         receta_imagen_url = request.build_absolute_uri(
             reverse("pedidos:receta_imagen", args=[pedido.pk])
         )
-    pdf_bytes = generar_orden_trabajo(pedido, receta_imagen_url=receta_imagen_url)
+    pdf_bytes = generar_orden_trabajo(
+        pedido,
+        pedido_url=request.build_absolute_uri(
+            reverse("pedidos:pedido_detalle", args=[pedido.pk])
+        ),
+        receta_imagen_url=receta_imagen_url,
+    )
     response = HttpResponse(pdf_bytes, content_type="application/pdf")
     response["Content-Disposition"] = f'inline; filename="orden_trabajo_{pedido.pk}.pdf"'
     return response

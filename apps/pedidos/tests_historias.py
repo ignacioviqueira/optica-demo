@@ -24,7 +24,7 @@ from apps.integracion.webhooks import notificar_pedido_listo, notificar_pedido_v
 from apps.inventario.models import Categoria, Producto
 
 from .models import DetallePedido, Pedido, Receta
-from .pdf_utils import generar_orden_trabajo
+from .pdf_utils import _qr_image, generar_orden_trabajo
 
 User = get_user_model()
 
@@ -144,6 +144,23 @@ class OrdenDeTrabajoTest(Base):
         with patch("reportlab.rl_config.pageCompression", 0):
             return self.client.get(reverse("pedidos:orden_trabajo_pdf", args=[pedido.pk]))
 
+    def test_el_qr_lleva_la_url_del_pedido_y_no_el_email(self):
+        pedido = self.pedido(tipo_lente="neutro")
+        with patch("apps.pedidos.pdf_utils._qr_image", wraps=_qr_image) as qr:
+            r = self._pdf(pedido)
+        dato = qr.call_args.args[0]
+        detalle = reverse("pedidos:pedido_detalle", args=[pedido.pk])
+        self.assertEqual(dato, f"http://testserver{detalle}")
+        self.assertNotIn(self.cliente.email, dato)
+        self.assertIn(b"requiere sesi", r.content)
+
+        # Sin sesión, el login devuelve al pedido escaneado
+        self.client.logout()
+        login = f"{settings.LOGIN_URL}?next={detalle}"
+        self.assertRedirects(self.client.get(dato), login)
+        r = self.client.post(login, {"email": self.ventas.email, "password": "Test@123"})
+        self.assertRedirects(r, detalle)
+
     def test_incluye_las_medidas_de_cada_armazon(self):
         otro = self.producto("Otro", medidas="55-17-145")
         r = self._pdf(self.pedido((self.prod, 1), (otro, 1), tipo_lente="neutro"))
@@ -206,7 +223,7 @@ class OrdenDeTrabajoTest(Base):
     def test_el_aviso_de_receta_faltante_es_solo_para_con_receta(self):
         # La vista no deja generar la orden sin datos: se prueba el generador.
         with patch("reportlab.rl_config.pageCompression", 0):
-            pdf = generar_orden_trabajo(self.pedido(tipo_lente="con_receta"))
+            pdf = generar_orden_trabajo(self.pedido(tipo_lente="con_receta"), "http://x/")
         self.assertIn(b"ATENCION: Receta no digitalizada", pdf)
         self.assertNotIn(b"no requiere receta", pdf)
 
@@ -226,7 +243,7 @@ class RecambioDeArmazonTest(Base):
                 self.assertContains(r, criterio)
                 self.assertNotContains(r, "no requiere receta")
         with patch("reportlab.rl_config.pageCompression", 0):
-            pdf = generar_orden_trabajo(pedido)
+            pdf = generar_orden_trabajo(pedido, "http://x/")
         self.assertIn(b"cristales actuales del cliente", pdf)
         self.assertNotIn(b"no requiere receta", pdf)
 
