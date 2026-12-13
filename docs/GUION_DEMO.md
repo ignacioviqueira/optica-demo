@@ -89,7 +89,9 @@ inventario y precios → dashboard.
 ## 5. Pedido "Con receta" (1:20)
 
 - **Carrito** → **Confirmar pedido**.
-- Tipo de lente **Con receta**. Completá:
+- Cada armazón tiene su propio selector de tipo de lente: elegí **Con receta**. Si en el carrito
+  hay dos, podés combinar (ej.: el otro con **Filtro de luz azul**): la receta se carga una sola
+  vez y la seña es el 40 % del total del pedido. Completá:
 
   | | Esfera | Cilindro | Eje |
   |---|---|---|---|

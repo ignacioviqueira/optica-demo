@@ -71,7 +71,7 @@ class ConcurrenciaStockTest(TransactionTestCase):
         items = [{"id": p.pk, "precio": "10000", "cantidad": 1} for p in productos]
         r = cliente_http.post(
             reverse("pedidos:checkout"),
-            {"carrito_json": json.dumps(items), "tipo_lente": "neutro"},
+            {"carrito_json": json.dumps(items), **{f"tipo_lente_{p.pk}": "neutro" for p in productos}},
         )
         return r["Location"], [str(m) for m in get_messages(r.wsgi_request)]
 

@@ -8,7 +8,7 @@ demo y qué flujos de trabajo se pueden demostrar.
 ```
 Django (web:8000)
     │
-    │  POST /webhook/pedido-validado  {pedido_id, usuario_email, total, estado}
+    │  POST /webhook/pedido-validado  {pedido_id, usuario_email, total, estado, lentes}
     │  POST /webhook/stock-critico    {producto_id, nombre, stock_actual, …}
     ▼
 n8n (n8n:5678)  ←→  interfaz en http://localhost:5678
@@ -48,7 +48,7 @@ Para probar un webhook manualmente:
 ```bash
 curl -X POST http://localhost:5678/webhook/pedido-validado \
   -H "Content-Type: application/json" \
-  -d '{"pedido_id": 1, "usuario_email": "test@demo.com", "total": "25.000", "estado": "En Proceso de Armado", "usuario_nombre": "Test User"}'
+  -d '{"pedido_id": 1, "usuario_email": "test@demo.com", "total": "25.000", "estado": "En Proceso de Armado", "usuario_nombre": "Test User", "lentes": "Aviator: Con receta"}'
 ```
 
 ## Flujos disponibles

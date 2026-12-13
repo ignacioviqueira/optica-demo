@@ -790,6 +790,12 @@ TIPOS_SIN_RECETA = [
     (Pedido.TipoLente.RECAMBIO, 20),
     (Pedido.TipoLente.NEUTRO, 15),
 ]
+# Segundo armazón de un pedido con receta (el recambio no se combina con lentes nuevos)
+TIPOS_JUNTO_A_RECETA = [
+    (Pedido.TipoLente.FILTRO_AZUL, 60),
+    (Pedido.TipoLente.CON_RECETA, 25),
+    (Pedido.TipoLente.NEUTRO, 15),
+]
 
 DIAS_HISTORIA = 340  # por debajo de la retención de recetas (12 meses)
 VENTANAS = (0, 6, 29, DIAS_HISTORIA)  # días hacia atrás de Hoy, Semana, Mes y Todo
@@ -937,6 +943,10 @@ def _imagen_de_receta(tipo, receta):
 # ── Plan de pedidos ───────────────────────────────────────────────────────────
 
 
+def _lleva_receta(plan):
+    return any(tipo == Pedido.TipoLente.CON_RECETA for _, _, tipo in plan["items"])
+
+
 def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
     """
     120 pedidos históricos (60 % en los últimos 6 meses, hasta 3 por día, sin
@@ -951,18 +961,32 @@ def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
     motivos_con = list(MOTIVOS_CON_RECETA)
     motivos_sin = list(MOTIVOS_SIN_RECETA)
 
-    def elegir_items(con_receta):
-        r = rng.random()
-        cantidad_modelos = 1 if r < 0.73 else (2 if r < 0.93 else 3)
-        elegidos = dict.fromkeys(rng.choices(armazones, weights=pesos, k=cantidad_modelos))
-        # Con receta no tiene sentido llevar dos veces el mismo armazón
-        return [(p, 1 if con_receta or rng.random() >= 0.08 else 2) for p in elegidos]
+    def elegir_items(con_receta, mixto=False):
+        """Renglones (armazón, cantidad, tipo de lente): casi siempre uno, a veces dos."""
+        dos = mixto or rng.random() < 0.20
+        elegidos = dict.fromkeys(rng.choices(armazones, weights=pesos, k=2 if dos else 1))
+        while mixto and len(elegidos) < 2:
+            elegidos[rng.choices(armazones, weights=pesos)[0]] = None
+
+        items = []
+        for i, producto in enumerate(elegidos):
+            if con_receta and i == 0:
+                tipo = Pedido.TipoLente.CON_RECETA
+            elif mixto:
+                tipo = Pedido.TipoLente.FILTRO_AZUL
+            else:
+                opciones = TIPOS_JUNTO_A_RECETA if con_receta else TIPOS_SIN_RECETA
+                tipo = rng.choices(*zip(*opciones))[0]
+            # Con receta no tiene sentido llevar dos veces el mismo armazón
+            repite = tipo != Pedido.TipoLente.CON_RECETA and rng.random() < 0.08
+            items.append((producto, 2 if repite else 1, tipo))
+        return items
 
     def siguiente(lista):
         lista.append(lista.pop(0))
         return lista[-1]
 
-    def pedido(cliente, fecha, estado, con_receta, demo=False):
+    def pedido(cliente, fecha, estado, con_receta, demo=False, mixto=False):
         motivo = ""
         if estado == Pedido.Estado.RECHAZADO:
             motivo = siguiente(motivos_con if con_receta else motivos_sin)
@@ -974,10 +998,7 @@ def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
             "fecha": fecha,
             "estado": estado,
             "motivo": motivo,
-            "items": elegir_items(con_receta),
-            "tipo": Pedido.TipoLente.CON_RECETA
-            if con_receta
-            else rng.choices(*zip(*TIPOS_SIN_RECETA))[0],
+            "items": elegir_items(con_receta, mixto),
             "receta": None,
             "imagen": "ilegible" if motivo == MOTIVO_ILEGIBLE else None,
             "sena": None,
@@ -1027,7 +1048,11 @@ def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
         (E.ENTREGADO, 9, True),
     ]
     for estado, dias, con_receta in recientes:
-        pedidos.append(pedido(rng.choice(compradores), hace(dias), estado, con_receta))
+        # Los de receta en curso llevan dos armazones: con receta + filtro azul
+        mixto = con_receta and estado in (E.EN_PROCESO, E.LISTO_RETIRAR)
+        pedidos.append(
+            pedido(rng.choice(compradores), hace(dias), estado, con_receta, mixto=mixto)
+        )
     # Hoy: ya validados, así no pasan a "demorados" mientras dura la demo
     # Antes de las 10 el local no cobró ninguna seña: los de hoy van sin receta
     apertura = _momento(hoy, 9, 0)
@@ -1055,13 +1080,14 @@ def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
     }
     plan_b = pedido(cliente_demo, fecha_demo, E.PENDIENTE_VALIDACION, True, demo=True)
     plan_b["imagen"] = "legible"
+    plan_b["items"] = plan_b["items"][:1]  # el guion lo muestra con un solo armazón
     pedidos.append(plan_b)
 
     # Las recetas se cargan en orden cronológico: las fechas de emisión de un
     # mismo cliente siguen el orden de sus pedidos
     ultima_emision = {}
     for plan in sorted(pedidos, key=lambda p: p["fecha"]):
-        if plan["tipo"] != Pedido.TipoLente.CON_RECETA or plan["motivo"] == MOTIVO_ILEGIBLE:
+        if not _lleva_receta(plan) or plan["motivo"] == MOTIVO_ILEGIBLE:
             continue
         if plan["motivo"] == MOTIVO_VENCIDA and plan["cliente"].pk in ultima_emision:
             # Ya presentó una receta vigente: la vencida es de alguien sin historial
@@ -1123,7 +1149,7 @@ def _planear_pruebas(rng, usuarios, pedidos, armazones, ahora):
             inicio = max(previo, _momento(dia, 0, 0))
         else:
             inicio = inicio_el(dia)
-        sesion(plan["cliente"], inicio, [p for p, _ in plan["items"]], limite=plan["fecha"])
+        sesion(plan["cliente"], inicio, [p for p, _, _ in plan["items"]], limite=plan["fecha"])
 
     # Compradores: dos de cada tres usan el probador, y lo hacen antes de parte de
     # sus pedidos
@@ -1161,7 +1187,7 @@ def _planear_pruebas(rng, usuarios, pedidos, armazones, ahora):
         vendidas = Counter()
         for plan in validos:
             if plan["fecha"].date() >= desde:
-                for producto, cantidad in plan["items"]:
+                for producto, cantidad, _ in plan["items"]:
                     vendidas[producto.pk] += cantidad
         probadas = Counter(p.pk for _, p, momento in pruebas if _dia(momento) >= desde)
         faltan = {
@@ -1466,13 +1492,12 @@ class Command(BaseCommand):
             receta = None
             if plan["receta"]:
                 receta = Receta.objects.create(usuario=plan["cliente"], **plan["receta"])
-            con_receta = plan["tipo"] == Pedido.TipoLente.CON_RECETA
+            con_receta = _lleva_receta(plan)
             pedido = Pedido.objects.create(
                 usuario=plan["cliente"],
                 fecha=plan["fecha"],
-                total=sum(prod.precio * cantidad for prod, cantidad in plan["items"]),
+                total=sum(prod.precio * cantidad for prod, cantidad, _ in plan["items"]),
                 estado=plan["estado"],
-                tipo_lente=plan["tipo"],
                 receta=receta,
                 # Sin consentimiento no hay receta: se otorga al confirmar el pedido
                 consentimiento_receta_en=plan["fecha"] if con_receta else None,
@@ -1485,9 +1510,13 @@ class Command(BaseCommand):
             Pedido.objects.filter(pk=pedido.pk).update(fecha=plan["fecha"])
             DetallePedido.objects.bulk_create(
                 DetallePedido(
-                    pedido=pedido, producto=prod, cantidad=cantidad, precio_unitario=prod.precio
+                    pedido=pedido,
+                    producto=prod,
+                    cantidad=cantidad,
+                    precio_unitario=prod.precio,
+                    tipo_lente=tipo,
                 )
-                for prod, cantidad in plan["items"]
+                for prod, cantidad, tipo in plan["items"]
             )
             if plan["imagen"]:
                 contenido = _imagen_de_receta(plan["imagen"], receta)

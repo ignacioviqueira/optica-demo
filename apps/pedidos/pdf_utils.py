@@ -168,7 +168,15 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
     for d in pedido.detalles.all():
         prod_rows.append(
             [
-                Paragraph(d.producto.nombre, body),
+                Paragraph(
+                    d.producto.nombre
+                    + (
+                        f"<br/><font size='7.5'>Lente: {d.get_tipo_lente_display()}</font>"
+                        if d.tipo_lente
+                        else ""
+                    ),
+                    body,
+                ),
                 Paragraph(d.producto.marca, body),
                 Paragraph(d.producto.medidas or "—", body),
                 Paragraph(str(d.cantidad), body),
@@ -268,17 +276,17 @@ def generar_orden_trabajo(pedido, receta_imagen_url: str | None = None) -> bytes
                 ParagraphStyle("warn", parent=body, textColor=colors.HexColor("#1a73e8")),
             )
         )
-    elif pedido.tipo_lente and pedido.tipo_lente != pedido.TipoLente.CON_RECETA:
-        elements.append(Paragraph(pedido.nota_sin_receta, body))
-    elif pedido.tipo_lente == pedido.TipoLente.CON_RECETA:
+    elif pedido.requiere_receta:
         elements.append(
             Paragraph(
                 "ATENCION: Receta no digitalizada. Adjuntar receta fisica al pedido.",
                 ParagraphStyle("warn", parent=body, textColor=colors.HexColor("#c0392b")),
             )
         )
-    else:  # pedido sin tipo de lente cargado: mismo texto que el detalle
+    elif not pedido.tipos_lente:  # sin tipo de lente cargado: mismo texto que el detalle
         elements.append(Paragraph("El cliente no adjuntó receta.", body))
+    for nota in pedido.notas_sin_receta:
+        elements.append(Paragraph(nota, body))
 
     # ── Observaciones técnicas ───────────────────────────────────────────────
     elements.append(Spacer(1, 0.4 * cm))

@@ -23,15 +23,6 @@
         <p class="mb-1 fw-semibold">{{ pedido.usuario.get_full_name|default:"—" }}</p>
         <p class="mb-1 text-muted small">{{ pedido.usuario.email }}</p>
         <p class="mb-1 text-muted small">Fecha del pedido: {{ pedido.fecha|date:"d/m/Y H:i" }}</p>
-        {% if pedido.tipo_lente %}
-        <p class="mb-0 small">
-          Tipo de lente:
-          <span class="badge rounded-pill fw-semibold ms-1"
-                style="background:#eff6ff;color:#1d4ed8;font-size:.72rem;">
-            {{ pedido.get_tipo_lente_display }}
-          </span>
-        </p>
-        {% endif %}
         {% if pedido.consentimiento_receta_en %}
         <p class="mb-0 small text-muted mt-1">
           Consentimiento otorgado el {{ pedido.consentimiento_receta_en|date:"d/m/Y" }}
@@ -78,6 +69,7 @@
             <tr>
               <th>Producto</th>
               <th>Marca</th>
+              <th>Tipo de lente</th>
               <th class="text-center">Cant.</th>
               <th class="text-end">P. Unit.</th>
               <th class="text-end">Subtotal</th>
@@ -88,6 +80,7 @@
             <tr>
               <td>{{ d.producto.nombre }}</td>
               <td class="text-muted small">{{ d.producto.marca }}</td>
+              <td class="small">{{ d.get_tipo_lente_display|default:"—" }}</td>
               <td class="text-center">{{ d.cantidad }}</td>
               <td class="text-end">${{ d.precio_unitario|precio_ar }}</td>
               <td class="text-end fw-semibold">${{ d.subtotal|precio_ar }}</td>
@@ -96,7 +89,7 @@
           </tbody>
           <tfoot class="fw-bold table-light">
             <tr>
-              <td colspan="4" class="text-end">Total:</td>
+              <td colspan="5" class="text-end">Total:</td>
               <td class="text-end">${{ pedido.total|precio_ar }}</td>
             </tr>
           </tfoot>
@@ -157,24 +150,25 @@
     </div>
     {% endif %}
 
-    <!-- Nota de receta según tipo_lente -->
+    <!-- Notas de receta según el tipo de lente de cada armazón -->
     {% if pedido.receta_anonimizada_en %}
     <div class="alert alert-secondary">
       <small>Receta anonimizada por política de retención.</small>
     </div>
-    {% elif pedido.tipo_lente == "con_receta" and not pedido.receta and not pedido.receta_imagen %}
+    {% elif pedido.requiere_receta and not pedido.receta and not pedido.receta_imagen %}
     <div class="alert alert-warning">
       <small>El cliente seleccionó "Con receta" pero no adjuntó datos ni imagen.</small>
     </div>
-    {% elif pedido.tipo_lente and pedido.tipo_lente != "con_receta" and not pedido.receta and not pedido.receta_imagen %}
-    <div class="alert alert-secondary">
-      <small>{{ pedido.nota_sin_receta }}</small>
-    </div>
-    {% elif not pedido.tipo_lente and not pedido.receta and not pedido.receta_imagen %}
+    {% elif not pedido.tipos_lente and not pedido.receta and not pedido.receta_imagen %}
     <div class="alert alert-secondary">
       <small>El cliente no adjuntó receta.</small>
     </div>
     {% endif %}
+    {% for nota in pedido.notas_sin_receta %}
+    <div class="alert alert-secondary">
+      <small>{{ nota }}</small>
+    </div>
+    {% endfor %}
 
   </div>
 

@@ -272,10 +272,12 @@ def export_csv(request):
     # BOM para Excel, una sola vez: con charset utf-8-sig se repetía en cada línea
     response.write("\ufeff")
     writer = csv.writer(response)
-    writer.writerow(["N° Pedido", "Fecha", "Cliente", "Email", "Total", "Estado", "Receta"])
+    writer.writerow(["N° Pedido", "Fecha", "Cliente", "Email", "Total", "Estado", "Receta", "Lentes por armazón"])
 
     pedidos = _apply_period(
-        Pedido.objects.select_related("usuario").order_by("-fecha"),
+        Pedido.objects.select_related("usuario")
+        .prefetch_related("detalles__producto")
+        .order_by("-fecha"),
         "fecha",
         fecha_inicio,
         fecha_fin,
@@ -291,6 +293,7 @@ def export_csv(request):
                 str(p.total),
                 p.get_estado_display(),
                 tiene_receta,
+                p.detalle_lentes,
             ]
         )
 

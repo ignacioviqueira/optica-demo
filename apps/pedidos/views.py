@@ -40,6 +40,11 @@ from apps.inventario.templatetags.inventario_extras import precio_ar
 from .models import DetallePedido, Pedido, Receta
 from .pdf_utils import generar_orden_trabajo
 
+# Tipos que se pueden elegir: "descanso" queda solo para el historial
+_TIPOS_OFRECIDOS = [
+    t for t in Pedido.TipoLente.values if t != Pedido.TipoLente.DESCANSO
+]
+
 # Límite de tamaño del archivo de receta adjunto (5 MB)
 _RECETA_MAX_BYTES = 5 * 1024 * 1024
 
@@ -93,18 +98,25 @@ def checkout(request):
             messages.error(request, "El carrito está vacío.")
             return redirect("pedidos:checkout")
 
-        # ── Tipo de lente: campo obligatorio ──────────────────────────────
-        tipo_lente = request.POST.get("tipo_lente", "").strip()
-        valid_tipos = set(Pedido.TipoLente.values) - {Pedido.TipoLente.DESCANSO.value}
-        if tipo_lente not in valid_tipos:
-            messages.error(request, "Seleccioná el tipo de lente para continuar.")
+        # ── Tipo de lente: obligatorio para cada armazón ──────────────────
+        try:
+            tipos = {
+                str(item["id"]): request.POST.get(f"tipo_lente_{item['id']}", "")
+                for item in items
+            }
+        except (KeyError, TypeError):
+            messages.error(request, "Error al procesar el carrito.")
+            return redirect("pedidos:checkout")
+        if not set(tipos.values()) <= set(_TIPOS_OFRECIDOS):
+            messages.error(request, "Elegí el tipo de lente de cada armazón para continuar.")
             return redirect("pedidos:checkout")
 
-        # ── Receta: solo relevante para CON_RECETA ─────────────────────────
+        # ── Receta: una por pedido, si algún armazón la lleva ─────────────
+        con_receta = Pedido.TipoLente.CON_RECETA.value in tipos.values()
         receta_data = None
         has_imagen = "receta_imagen" in request.FILES
 
-        if tipo_lente == Pedido.TipoLente.CON_RECETA:
+        if con_receta:
             # Consentimiento obligatorio: la receta es un dato de salud sensible
             # (esfera, cilindro, eje, DNP) y puede incluir una foto de la receta física.
             if request.POST.get("consentimiento_receta") != "on":
@@ -189,34 +201,32 @@ def checkout(request):
                     visto = _precio_del_carrito(item)
                     if visto is not None and visto != prod.precio:
                         cambios_de_precio[prod.pk] = (prod.nombre, visto, prod.precio)
-                    validated.append((prod, cantidad, prod.precio))
+                    validated.append((prod, cantidad, prod.precio, tipos[str(item["id"])]))
 
                 if cambios_de_precio:
                     raise _PreciosCambiaron
 
-                total = sum(p * c for _, c, p in validated)
+                total = sum(p * c for _, c, p, _ in validated)
                 pedido = Pedido.objects.create(
                     usuario=request.user,
                     total=total,
-                    tipo_lente=tipo_lente,
-                    consentimiento_receta_en=(
-                        timezone.now() if tipo_lente == Pedido.TipoLente.CON_RECETA else None
-                    ),
+                    consentimiento_receta_en=timezone.now() if con_receta else None,
                 )
 
                 # Orden fijo por pk: dos carritos con los mismos productos no se traban entre sí.
-                for prod, cantidad, precio in sorted(validated, key=lambda v: v[0].pk):
+                for prod, cantidad, precio, tipo in sorted(validated, key=lambda v: v[0].pk):
                     DetallePedido.objects.create(
                         pedido=pedido,
                         producto=prod,
                         cantidad=cantidad,
                         precio_unitario=precio,
+                        tipo_lente=tipo,
                     )
                     prod.descontar_stock(cantidad)
 
-                # Adjuntar receta (solo para CON_RECETA)
+                # Adjuntar receta (solo si algún armazón la lleva)
                 save_fields = []
-                if tipo_lente == Pedido.TipoLente.CON_RECETA:
+                if con_receta:
                     if receta_data:
                         receta_obj = Receta.objects.create(usuario=request.user, **receta_data)
                         pedido.receta = receta_obj
@@ -229,7 +239,7 @@ def checkout(request):
                     pedido.save(update_fields=save_fields)
 
             # Notificar stock crítico fuera de la transacción (no bloqueante)
-            for prod, _, _ in validated:
+            for prod, *_ in validated:
                 if prod.stock_critico:
                     notificar_stock_critico(prod)
 
@@ -266,6 +276,7 @@ def checkout(request):
         "pedidos/checkout.html",
         {
             "retencion_meses": settings.RECETAS_RETENCION_MESES,
+            "tipos_lente": [(t, Pedido.TipoLente(t).label) for t in _TIPOS_OFRECIDOS],
             "precios_actualizados": request.session.pop("precios_actualizados", {}),
         },
     )
@@ -339,6 +350,7 @@ def historial(request):
         # Orden explícito: con annotate() Django no aplica el `ordering` del modelo
         pedidos = (
             Pedido.objects.select_related("usuario")
+            .prefetch_related("detalles")
             .annotate(num_detalles=Count("detalles"))
             .order_by("-fecha", "-pk")
         )
@@ -348,6 +360,7 @@ def historial(request):
 
     pedidos = (
         Pedido.objects.filter(usuario=request.user)
+        .prefetch_related("detalles")
         .annotate(num_detalles=Count("detalles"))
         .order_by("-fecha", "-pk")
     )
@@ -369,7 +382,7 @@ def operativo(request):
         estado=Pedido.Estado.PENDIENTE_VALIDACION, fecha__lt=Pedido.limite_demora()
     )
 
-    pedidos = Pedido.objects.select_related("usuario").prefetch_related("detalles")
+    pedidos = Pedido.objects.select_related("usuario").prefetch_related("detalles__producto")
     if solo_demorados:
         estado_filtro = Pedido.Estado.PENDIENTE_VALIDACION.value
         pedidos = pedidos.filter(pk__in=demorados.values("pk"))

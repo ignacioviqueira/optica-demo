@@ -70,10 +70,10 @@
           </td>
 
           <td class="text-center">
-            {% if pedido.tipo_lente %}
+            {% if pedido.tipo_lente_resumen %}
               <span class="badge rounded-pill fw-semibold"
                     style="background:#eff6ff;color:#1d4ed8;font-size:.68rem;white-space:normal;max-width:90px;">
-                {{ pedido.get_tipo_lente_display }}
+                {{ pedido.tipo_lente_resumen }}
               </span>
             {% else %}
               <span class="text-muted text-xs">—</span>

@@ -52,6 +52,25 @@ def make_png_file(nombre="receta.png"):
     return SimpleUploadedFile(nombre, png_bytes, content_type="image/png")
 
 
+def poner_lente(pedido, tipo):
+    """Deja el pedido con un solo renglón, del tipo de lente dado."""
+    pedido.detalles.all().delete()
+    DetallePedido.objects.create(
+        pedido=pedido,
+        producto=Producto.objects.first()
+        or make_producto(Categoria.objects.first() or make_categoria()),
+        cantidad=1,
+        precio_unitario=pedido.total,
+        tipo_lente=tipo,
+    )
+
+
+def make_pedido(tipo_lente, **campos):
+    pedido = Pedido.objects.create(**campos)
+    poner_lente(pedido, tipo_lente)
+    return pedido
+
+
 # ── Modelo Receta ─────────────────────────────────────────────────────────────
 
 
@@ -157,7 +176,8 @@ class CheckoutViewTest(TestCase):
 
     def _post_checkout(self, user, items, tipo_lente="filtro_azul", extra=None):
         self.c.force_login(user)
-        data = {"carrito_json": json.dumps(items), "tipo_lente": tipo_lente}
+        data = {"carrito_json": json.dumps(items)}
+        data.update({f"tipo_lente_{item['id']}": tipo_lente for item in items})
         if extra:
             data.update(extra)
         return self.c.post(reverse("pedidos:checkout"), data)
@@ -241,7 +261,7 @@ class CheckoutViewTest(TestCase):
             reverse("pedidos:checkout"),
             {
                 "carrito_json": json.dumps(items),
-                "tipo_lente": "con_receta",
+                f"tipo_lente_{self.prod.pk}": "con_receta",
                 "consentimiento_receta": "on",
                 "esfera_od": "-2.50",
                 "cilindro_od": "-0.75",
@@ -273,7 +293,7 @@ class CheckoutViewTest(TestCase):
             reverse("pedidos:checkout"),
             {
                 "carrito_json": json.dumps(items),
-                "tipo_lente": "con_receta",
+                f"tipo_lente_{self.prod.pk}": "con_receta",
                 "esfera_od": "-2.50",
                 # falta el resto de campos
             },
@@ -291,7 +311,7 @@ class CheckoutViewTest(TestCase):
             reverse("pedidos:checkout"),
             {
                 "carrito_json": json.dumps(items),
-                "tipo_lente": "con_receta",
+                f"tipo_lente_{self.prod.pk}": "con_receta",
                 "receta_imagen": archivo_invalido,
             },
         )
@@ -315,7 +335,7 @@ class CheckoutViewTest(TestCase):
             reverse("pedidos:checkout"),
             {
                 "carrito_json": json.dumps(items),
-                "tipo_lente": "con_receta",
+                f"tipo_lente_{self.prod.pk}": "con_receta",
                 "consentimiento_receta": "on",
                 "receta_imagen": archivo_valido,
             },
@@ -340,7 +360,7 @@ class CheckoutViewTest(TestCase):
             reverse("pedidos:checkout"),
             {
                 "carrito_json": json.dumps(items),
-                "tipo_lente": "invalido_xyz",
+                f"tipo_lente_{self.prod.pk}": "invalido_xyz",
             },
         )
         self.assertRedirects(r, reverse("pedidos:checkout"))
@@ -353,7 +373,7 @@ class CheckoutViewTest(TestCase):
             reverse("pedidos:checkout"),
             {
                 "carrito_json": json.dumps(items),
-                "tipo_lente": "con_receta",
+                f"tipo_lente_{self.prod.pk}": "con_receta",
             },
         )
         self.assertRedirects(r, reverse("pedidos:checkout"))
@@ -365,7 +385,7 @@ class CheckoutViewTest(TestCase):
         self.assertEqual(r.status_code, 302)
         pedido = Pedido.objects.filter(usuario=self.cliente).first()
         self.assertIsNotNone(pedido)
-        self.assertEqual(pedido.tipo_lente, "filtro_azul")
+        self.assertEqual(pedido.detalles.get().tipo_lente, "filtro_azul")
         self.assertIsNone(pedido.receta)
 
     def test_checkout_tipo_lente_guardado_en_pedido(self):
@@ -374,7 +394,7 @@ class CheckoutViewTest(TestCase):
             r = self._post_checkout(self.cliente, items, tipo_lente=tipo)
             self.assertEqual(r.status_code, 302)
             pedido = Pedido.objects.filter(usuario=self.cliente).order_by("-pk").first()
-            self.assertEqual(pedido.tipo_lente, tipo)
+            self.assertEqual(pedido.detalles.get().tipo_lente, tipo)
 
     def test_lentes_de_descanso_ya_no_se_puede_pedir(self):
         items = [{"id": self.prod.pk, "nombre": "Prod Test", "precio": "10000", "cantidad": 1}]
@@ -386,12 +406,12 @@ class CheckoutViewTest(TestCase):
         self.c.force_login(self.cliente)
         r = self.c.get(reverse("pedidos:checkout"))
         self.assertEqual(
-            re.findall(r'name="tipo_lente" value="(\w+)"', r.content.decode()),
+            re.findall(r'<option value="(\w+)"', r.content.decode()),
             ["con_receta", "filtro_azul", "recambio", "neutro"],
         )
         self.assertContains(
             r,
-            "Cambiás solo el armazón: se colocan tus cristales actuales, sin nueva graduación.",
+            "cambiás solo el armazón: se colocan tus cristales actuales, sin nueva graduación.",
         )
         for texto in ("descanso", "traé tu receta"):
             self.assertNotContains(r, texto)
@@ -403,7 +423,7 @@ class CheckoutViewTest(TestCase):
             reverse("pedidos:checkout"),
             {
                 "carrito_json": json.dumps(items),
-                "tipo_lente": "con_receta",
+                f"tipo_lente_{self.prod.pk}": "con_receta",
                 "consentimiento_receta": "on",
                 "esfera_od": "-1.00",
                 "cilindro_od": "0.00",
@@ -418,7 +438,7 @@ class CheckoutViewTest(TestCase):
         self.assertEqual(r.status_code, 302)
         pedido = Pedido.objects.filter(usuario=self.cliente).first()
         self.assertIsNotNone(pedido)
-        self.assertEqual(pedido.tipo_lente, "con_receta")
+        self.assertEqual(pedido.detalles.get().tipo_lente, "con_receta")
         self.assertIsNotNone(pedido.receta)
 
     def test_checkout_oi_incompleto_redirige_con_error(self):
@@ -429,7 +449,7 @@ class CheckoutViewTest(TestCase):
             reverse("pedidos:checkout"),
             {
                 "carrito_json": json.dumps(items),
-                "tipo_lente": "con_receta",
+                f"tipo_lente_{self.prod.pk}": "con_receta",
                 "esfera_od": "-2.50",
                 "cilindro_od": "-0.75",
                 "eje_od": "170",
@@ -450,7 +470,7 @@ class CheckoutViewTest(TestCase):
             reverse("pedidos:checkout"),
             {
                 "carrito_json": json.dumps(items),
-                "tipo_lente": "con_receta",
+                f"tipo_lente_{self.prod.pk}": "con_receta",
                 "esfera_od": "-2.50",
                 "cilindro_od": "-0.75",
                 "eje_od": "170",
@@ -509,7 +529,7 @@ class CheckoutViewTest(TestCase):
             reverse("pedidos:checkout"),
             {
                 "carrito_json": json.dumps(items),
-                "tipo_lente": "con_receta",
+                f"tipo_lente_{self.prod.pk}": "con_receta",
                 "esfera_od": "-2.50",
                 "cilindro_od": "-0.75",
                 "eje_od": "170",
@@ -530,7 +550,7 @@ class PedidoSenaTest(TestCase):
         self.user = make_user("sena_u@test.com")
 
     def test_requiere_sena_para_con_receta(self):
-        p = Pedido.objects.create(
+        p = make_pedido(
             usuario=self.user,
             total=Decimal("100000.00"),
             tipo_lente=Pedido.TipoLente.CON_RECETA,
@@ -538,7 +558,7 @@ class PedidoSenaTest(TestCase):
         self.assertTrue(p.requiere_sena)
 
     def test_no_requiere_sena_para_filtro_azul(self):
-        p = Pedido.objects.create(
+        p = make_pedido(
             usuario=self.user,
             total=Decimal("100000.00"),
             tipo_lente=Pedido.TipoLente.FILTRO_AZUL,
@@ -546,7 +566,7 @@ class PedidoSenaTest(TestCase):
         self.assertFalse(p.requiere_sena)
 
     def test_sena_monto_40_pct_redondeado(self):
-        p = Pedido.objects.create(
+        p = make_pedido(
             usuario=self.user,
             total=Decimal("100000.00"),
             tipo_lente=Pedido.TipoLente.CON_RECETA,
@@ -554,7 +574,7 @@ class PedidoSenaTest(TestCase):
         self.assertEqual(p.sena_monto, Decimal("40000"))
 
     def test_sena_monto_cero_sin_receta(self):
-        p = Pedido.objects.create(
+        p = make_pedido(
             usuario=self.user,
             total=Decimal("100000.00"),
             tipo_lente=Pedido.TipoLente.NEUTRO,
@@ -562,7 +582,7 @@ class PedidoSenaTest(TestCase):
         self.assertEqual(p.sena_monto, Decimal("0"))
 
     def test_saldo_es_total_menos_sena(self):
-        p = Pedido.objects.create(
+        p = make_pedido(
             usuario=self.user,
             total=Decimal("100000.00"),
             tipo_lente=Pedido.TipoLente.CON_RECETA,
@@ -677,7 +697,7 @@ class TransicionesPedidoAPITest(TestCase):
         self.assertEqual(r.status_code, 403)
 
     def test_validar_con_receta_sin_sena_devuelve_400(self):
-        self.pedido.tipo_lente = Pedido.TipoLente.CON_RECETA
+        poner_lente(self.pedido, Pedido.TipoLente.CON_RECETA)
         self.pedido.sena_pagada = False
         self.pedido.save()
         r = self._post(self.ventas, "validar", self.pedido.pk)
@@ -686,7 +706,7 @@ class TransicionesPedidoAPITest(TestCase):
         self.assertEqual(self.pedido.estado, Pedido.Estado.PENDIENTE_VALIDACION)
 
     def test_validar_con_receta_con_sena_ok(self):
-        self.pedido.tipo_lente = Pedido.TipoLente.CON_RECETA
+        poner_lente(self.pedido, Pedido.TipoLente.CON_RECETA)
         self.pedido.sena_pagada = True
         self.pedido.save()
         r = self._post(self.ventas, "validar", self.pedido.pk)
@@ -695,7 +715,7 @@ class TransicionesPedidoAPITest(TestCase):
         self.assertEqual(self.pedido.estado, Pedido.Estado.EN_PROCESO)
 
     def test_validar_sin_receta_no_requiere_sena(self):
-        self.pedido.tipo_lente = Pedido.TipoLente.FILTRO_AZUL
+        poner_lente(self.pedido, Pedido.TipoLente.FILTRO_AZUL)
         self.pedido.sena_pagada = False
         self.pedido.save()
         r = self._post(self.ventas, "validar", self.pedido.pk)
@@ -727,7 +747,7 @@ class RegistrarSenaAPITest(TestCase):
         self.cliente = make_user("sena_cli@test.com", "cliente")
         self.ventas = make_user("sena_ven@test.com", "ventas")
         self.c = Client()
-        self.pedido = Pedido.objects.create(
+        self.pedido = make_pedido(
             usuario=self.cliente,
             total=Decimal("100000.00"),
             tipo_lente=Pedido.TipoLente.CON_RECETA,
@@ -755,7 +775,7 @@ class RegistrarSenaAPITest(TestCase):
         self.assertEqual(r.status_code, 400)
 
     def test_registrar_sena_sin_receta_400(self):
-        self.pedido.tipo_lente = Pedido.TipoLente.FILTRO_AZUL
+        poner_lente(self.pedido, Pedido.TipoLente.FILTRO_AZUL)
         self.pedido.save()
         r = self._post_sena(self.ventas)
         self.assertEqual(r.status_code, 400)
@@ -944,7 +964,7 @@ class ProductoAgotadoCheckoutTest(TestCase):
             reverse("pedidos:checkout"),
             {
                 "carrito_json": json.dumps([{"id": prod.pk, "precio": "10000", "cantidad": 1}]),
-                "tipo_lente": "filtro_azul",
+                f"tipo_lente_{prod.pk}": "filtro_azul",
             },
         )
         self.assertRedirects(r, reverse("pedidos:checkout"), fetch_redirect_response=False)
@@ -968,7 +988,7 @@ class CheckoutConsentimientoTest(TestCase):
     def _datos_receta(self, **extra):
         data = {
             "carrito_json": json.dumps(self._items()),
-            "tipo_lente": "con_receta",
+            f"tipo_lente_{self.prod.pk}": "con_receta",
             "esfera_od": "-2.50",
             "cilindro_od": "-0.75",
             "eje_od": "170",
@@ -1009,7 +1029,7 @@ class CheckoutConsentimientoTest(TestCase):
     def test_sin_receta_no_requiere_consentimiento(self):
         r = self.c.post(
             reverse("pedidos:checkout"),
-            {"carrito_json": json.dumps(self._items()), "tipo_lente": "filtro_azul"},
+            {"carrito_json": json.dumps(self._items()), f"tipo_lente_{self.prod.pk}": "filtro_azul"},
         )
         self.assertEqual(r.status_code, 302)
         pedido = Pedido.objects.get(usuario=self.cliente)
@@ -1029,7 +1049,7 @@ class RecetaImagenViewTest(TestCase):
         self.gerencia = make_user("rimg_gerencia@test.com", "gerencia")
         self.c = Client()
 
-        self.pedido = Pedido.objects.create(
+        self.pedido = make_pedido(
             usuario=self.dueno,
             total=Decimal("10000.00"),
             tipo_lente=Pedido.TipoLente.CON_RECETA,
@@ -1089,7 +1109,7 @@ class ConsentimientoVisibleTest(TestCase):
         self.cliente = make_user("pdcons_cli@test.com", "cliente")
         self.gerencia = make_user("pdcons_ger@test.com", "gerencia")
         self.c = Client()
-        self.pedido = Pedido.objects.create(
+        self.pedido = make_pedido(
             usuario=self.cliente,
             total=Decimal("10000"),
             tipo_lente=Pedido.TipoLente.CON_RECETA,
@@ -1107,7 +1127,7 @@ class ConsentimientoVisibleTest(TestCase):
         self.assertContains(r, "Consentimiento otorgado el 10/03/2025")
 
     def test_sin_consentimiento_no_muestra_leyenda(self):
-        pedido_sin = Pedido.objects.create(
+        pedido_sin = make_pedido(
             usuario=self.cliente, total=Decimal("5000"), tipo_lente=Pedido.TipoLente.FILTRO_AZUL
         )
         self.c.force_login(self.gerencia)
@@ -1134,7 +1154,7 @@ class PurgarRecetasCommandTest(TestCase):
         )
 
     def _make_pedido(self, estado, finalizado_en, con_receta=True, con_imagen=False):
-        pedido = Pedido.objects.create(
+        pedido = make_pedido(
             usuario=self.cliente,
             total=Decimal("10000.00"),
             estado=estado,
@@ -1179,7 +1199,7 @@ class PurgarRecetasCommandTest(TestCase):
         hace_13_meses = timezone.now() - datetime.timedelta(days=30 * 13)
         pedido = self._make_pedido(Pedido.Estado.ENTREGADO, hace_13_meses)
         sin_receta = self._make_pedido(Pedido.Estado.ENTREGADO, hace_13_meses, con_receta=False)
-        Pedido.objects.filter(pk=sin_receta.pk).update(tipo_lente=Pedido.TipoLente.CON_RECETA)
+        sin_receta.detalles.update(tipo_lente=Pedido.TipoLente.CON_RECETA)
         call_command("purgar_recetas")
         aviso = "Receta anonimizada por política de retención"
         detalle = lambda p: reverse("pedidos:pedido_detalle", args=[p.pk])
@@ -1253,7 +1273,7 @@ class PurgarRecetasCommandTest(TestCase):
 
     def test_no_purga_pedido_pendiente_aunque_sea_antiguo(self):
         """Sin finalizado_en (pedido no entregado/rechazado) nunca se purga, sin importar la fecha."""
-        pedido = Pedido.objects.create(
+        pedido = make_pedido(
             usuario=self.cliente,
             total=Decimal("10000"),
             estado=Pedido.Estado.PENDIENTE_VALIDACION,
@@ -1302,7 +1322,7 @@ class AnonimizacionSinRastroTest(TransactionTestCase):
             usuario=cliente, esfera_od=esfera, cilindro_od=Decimal("0"), eje_od=0,
             dnp=Decimal("62"), fecha_emision=datetime.date(2023, 5, 5),
         )
-        return Pedido.objects.create(
+        return make_pedido(
             usuario=cliente, total=Decimal("1000"), estado=Pedido.Estado.ENTREGADO,
             tipo_lente=Pedido.TipoLente.CON_RECETA, receta=receta,
             finalizado_en=timezone.now() - datetime.timedelta(days=30 * 13),
@@ -1343,7 +1363,9 @@ class SeedDemoCoherenciaTest(TestCase):
     def test_seed_demo_deja_consentimiento_y_finalizado_en_coherentes(self):
         call_command("seed_demo")
 
-        con_receta = Pedido.objects.filter(tipo_lente=Pedido.TipoLente.CON_RECETA)
+        con_receta = Pedido.objects.filter(
+            detalles__tipo_lente=Pedido.TipoLente.CON_RECETA
+        )
         self.assertTrue(con_receta.exists())
         self.assertFalse(con_receta.filter(consentimiento_receta_en__isnull=True).exists())
 
@@ -1369,7 +1391,7 @@ class CheckoutPrecioDeLaBaseTest(TestCase):
             item["precio"] = precio
         return self.client.post(
             reverse("pedidos:checkout"),
-            {"carrito_json": json.dumps([item]), "tipo_lente": "neutro"},
+            {"carrito_json": json.dumps([item]), f"tipo_lente_{self.prod.pk}": "neutro"},
             **kwargs,
         )
 

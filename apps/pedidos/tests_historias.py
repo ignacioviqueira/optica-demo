@@ -14,11 +14,13 @@ from unittest.mock import patch
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
-from django.test import Client, TestCase, override_settings
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.integracion.webhooks import notificar_pedido_listo
+from apps.integracion.webhooks import notificar_pedido_listo, notificar_pedido_validado
 from apps.inventario.models import Categoria, Producto
 
 from .models import DetallePedido, Pedido, Receta
@@ -46,17 +48,22 @@ class Base(TestCase):
         datos.update(extra)
         return Producto.objects.create(nombre=nombre, categoria=self.cat, **datos)
 
-    def pedido(self, *lineas, horas=0, **extra):
-        lineas = lineas or ((self.prod, 1),)
+    def pedido(self, *lineas, horas=0, tipo_lente="", **extra):
+        """Cada línea es (producto, cantidad) o (producto, cantidad, tipo de lente)."""
+        lineas = [(*l, tipo_lente)[:3] for l in lineas or ((self.prod, 1),)]
         extra.setdefault("usuario", self.cliente)
         pedido = Pedido.objects.create(
-            total=sum(p.precio * c for p, c in lineas),
+            total=sum(p.precio * c for p, c, _ in lineas),
             fecha=timezone.now() - datetime.timedelta(hours=horas),
             **extra,
         )
-        for producto, cantidad in lineas:
+        for producto, cantidad, tipo in lineas:
             DetallePedido.objects.create(
-                pedido=pedido, producto=producto, cantidad=cantidad, precio_unitario=producto.precio
+                pedido=pedido,
+                producto=producto,
+                cantidad=cantidad,
+                precio_unitario=producto.precio,
+                tipo_lente=tipo,
             )
         return pedido
 
@@ -372,7 +379,7 @@ class VolverAComprarTest(Base):
     def test_revisar_un_comprobante_viejo_no_vacia_el_carrito(self):
         self.client.post(
             reverse("pedidos:checkout"),
-            {"carrito_json": json.dumps([{"id": self.prod.pk, "cantidad": 1}]), "tipo_lente": "neutro"},
+            {"carrito_json": json.dumps([{"id": self.prod.pk, "cantidad": 1}]), f"tipo_lente_{self.prod.pk}": "neutro"},
         )
         url = reverse("pedidos:comprobante", args=[Pedido.objects.get().pk])
         vaciar = 'localStorage.removeItem("carrito")'
@@ -473,3 +480,188 @@ class PurgaInternaTest(Base):
         self.assertEqual(horario["parameters"]["rule"]["interval"][0]["triggerAtHour"], 3)
         self.assertTrue(llamada["parameters"]["url"].endswith(self.URL))
         self.assertEqual(llamada["parameters"]["method"], "POST")
+
+
+# ── Tipo de lente por armazón ───────────────────────────────────────────────
+
+
+class TipoDeLentePorArmazonTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.otro = self.producto("Segundo", precio=Decimal("25000"))
+
+    def mixto(self, **extra):
+        return self.pedido((self.prod, 1, "con_receta"), (self.otro, 1, "filtro_azul"), **extra)
+
+    def _checkout(self, tipo, tipo_otro, **extra):
+        self.client.force_login(self.cliente)
+        datos = {
+            "carrito_json": json.dumps(
+                [{"id": self.prod.pk, "cantidad": 1}, {"id": self.otro.pk, "cantidad": 1}]
+            ),
+            f"tipo_lente_{self.prod.pk}": tipo,
+            f"tipo_lente_{self.otro.pk}": tipo_otro,
+        }
+        datos.update(extra)
+        return self.client.post(reverse("pedidos:checkout"), datos)
+
+    RECETA = {
+        "consentimiento_receta": "on",
+        "esfera_od": "-2.50", "cilindro_od": "-0.75", "eje_od": "170",
+        "esfera_oi": "-2.25", "cilindro_oi": "-0.50", "eje_oi": "175",
+        "dnp": "64", "fecha_emision": "2026-01-15",
+    }
+
+    def test_la_sena_es_el_40_por_ciento_del_total_del_pedido_mixto(self):
+        pedido = self.mixto()
+        self.assertEqual(pedido.total, Decimal("35000"))
+        self.assertTrue(pedido.requiere_receta)
+        self.assertTrue(pedido.requiere_sena)
+        self.assertEqual(pedido.sena_monto, Decimal("14000"))  # no 4.000 del renglón con receta
+        self.assertEqual(pedido.saldo, Decimal("21000"))
+
+    def test_validar_exige_la_sena_solo_si_algun_armazon_lleva_receta(self):
+        con = self.mixto()
+        sin = self.pedido((self.prod, 1, "neutro"), (self.otro, 1, "filtro_azul"))
+        self.assertEqual((sin.requiere_sena, sin.sena_monto), (False, Decimal("0")))
+        self.client.force_login(self.ventas)
+        validar = lambda p: self.client.post(reverse("pedido-validar", args=[p.pk])).status_code
+        self.assertEqual(validar(sin), 200)
+        self.assertEqual(validar(con), 400)
+        con.sena_pagada = True
+        con.save()
+        self.assertEqual(validar(con), 200)
+
+    def test_checkout_con_dos_tipos_guarda_cada_renglon_y_una_sola_receta(self):
+        r = self._checkout("con_receta", "filtro_azul", **self.RECETA)
+        pedido = Pedido.objects.get()
+        self.assertRedirects(
+            r, reverse("pedidos:comprobante", args=[pedido.pk]), fetch_redirect_response=False
+        )
+        self.assertEqual(
+            {d.producto_id: d.tipo_lente for d in pedido.detalles.all()},
+            {self.prod.pk: "con_receta", self.otro.pk: "filtro_azul"},
+        )
+        self.assertEqual(Receta.objects.count(), 1)
+        self.assertIsNotNone(pedido.consentimiento_receta_en)
+        self.assertEqual(pedido.sena_monto, Decimal("14000"))
+
+    def test_checkout_con_un_solo_armazon_con_receta_exige_consentimiento(self):
+        datos = {**self.RECETA, "consentimiento_receta": ""}
+        self._checkout("filtro_azul", "con_receta", **datos)
+        self.assertFalse(Pedido.objects.exists())
+
+    def test_checkout_sin_armazones_con_receta_no_guarda_receta(self):
+        self._checkout("neutro", "recambio", **self.RECETA)
+        pedido = Pedido.objects.get()
+        self.assertIsNone(pedido.receta)
+        self.assertIsNone(pedido.consentimiento_receta_en)
+        self.assertFalse(Receta.objects.exists())
+
+    def test_checkout_exige_un_tipo_valido_en_cada_armazon(self):
+        for tipo_otro in ("", "descanso", "otra_cosa"):
+            with self.subTest(tipo=tipo_otro):
+                r = self._checkout("neutro", tipo_otro)
+                self.assertRedirects(r, reverse("pedidos:checkout"), fetch_redirect_response=False)
+                self.assertFalse(Pedido.objects.exists())
+
+    def test_las_pantallas_muestran_el_tipo_de_cada_renglon(self):
+        pedido = self.mixto(receta=self.receta())
+        for quien, ruta, args in (
+            (self.cliente, "pedidos:comprobante", [pedido.pk]),
+            (self.ventas, "pedidos:operativo", []),
+            (self.ventas, "pedidos:pedido_detalle", [pedido.pk]),
+        ):
+            with self.subTest(ruta=ruta):
+                self.client.force_login(quien)
+                r = self.client.get(reverse(ruta, args=args))
+                self.assertContains(r, "Con receta")
+                self.assertContains(r, "Filtro de luz azul")
+        self.assertContains(r, "Segundo: Filtro de luz azul — no requiere receta de graduación.")
+        self.assertNotContains(r, "Aro: Con receta —")
+
+    def test_mis_pedidos_dice_varios_si_hay_mas_de_un_tipo(self):
+        self.mixto()
+        self.client.force_login(self.cliente)
+        self.assertContains(self.client.get(reverse("pedidos:historial")), "Varios")
+
+    def test_dos_renglones_del_mismo_tipo_no_son_varios(self):
+        pedido = self.pedido((self.prod, 1), (self.otro, 1), tipo_lente="neutro")
+        self.assertEqual(pedido.tipo_lente_resumen, "Lente neutro (sin aumento)")
+        self.assertEqual(len(pedido.notas_sin_receta), 1)
+
+    def test_orden_de_trabajo_por_renglon(self):
+        self.client.force_login(self.gerencia)
+        pedido = self.mixto(receta=self.receta())
+        with patch("reportlab.rl_config.pageCompression", 0):
+            r = self.client.get(reverse("pedidos:orden_trabajo_pdf", args=[pedido.pk]))
+        for texto in (b"Lente: Con receta", b"Lente: Filtro de luz azul", b"Esfera", b"Segundo: Filtro"):
+            self.assertIn(texto, r.content)
+        self.assertIn(b"no requiere receta", r.content)
+
+    @override_settings(N8N_WEBHOOK_BASE="http://n8n-test:5678/webhook")
+    @patch("apps.integracion.webhooks.requests.post")
+    def test_correos_y_csv_detallan_los_lentes(self, post):
+        pedido = self.mixto()
+        lentes = "Aro: Con receta; Segundo: Filtro de luz azul"
+        for notificar in (notificar_pedido_validado, notificar_pedido_listo):
+            notificar(pedido)
+            self.assertEqual(post.call_args[1]["json"]["lentes"], lentes)
+        for ruta in Path(settings.BASE_DIR, "n8n", "workflows").glob("*.json"):
+            if ruta.stem in ("IyWJlgLVUASUDwIP", "PedidoListo7Qm2x"):
+                self.assertIn("$json.body.lentes", ruta.read_text(encoding="utf-8"), ruta.stem)
+        self.client.force_login(self.gerencia)
+        r = self.client.get(reverse("dashboard:export_csv") + "?periodo=todo")
+        self.assertIn(lentes, r.content.decode("utf-8-sig"))
+
+
+class MigracionTipoDeLenteTest(TransactionTestCase):
+    """El tipo de lente del pedido pasa a sus renglones sin perderse."""
+
+    ANTES = ("pedidos", "0010_pedido_receta_anonimizada_en")
+
+    def _migrar(self, destino=None):
+        """Lleva pedidos a `destino` (None = lo último) y devuelve los modelos de ese momento."""
+        ejecutor = MigrationExecutor(connection)
+        hojas = ejecutor.loader.graph.leaf_nodes()
+        objetivos = [destino] if destino else hojas
+        ejecutor.migrate(objetivos)
+        ejecutor.loader.build_graph()
+        estado = [n for n in hojas if not destino or n[0] != "pedidos"]
+        return ejecutor.loader.project_state(estado + ([destino] if destino else [])).apps
+
+    def tearDown(self):
+        self._migrar()
+
+    def test_cada_renglon_hereda_el_tipo_de_su_pedido(self):
+        viejos = self._migrar(self.ANTES)
+        Pedido = viejos.get_model("pedidos", "Pedido")
+        DetallePedido = viejos.get_model("pedidos", "DetallePedido")
+        cliente = viejos.get_model("cuentas", "CustomUser").objects.create(
+            username="mig", email="mig@h.com", rol="cliente"
+        )
+        categoria = viejos.get_model("inventario", "Categoria").objects.create(nombre="C")
+        producto = viejos.get_model("inventario", "Producto").objects.create(
+            nombre="P", marca="M", precio=Decimal("100"), stock_actual=1, categoria=categoria
+        )
+        esperados = {}
+        for tipo in ("con_receta", "filtro_azul", "descanso", "recambio", "neutro", ""):
+            pedido = Pedido.objects.create(usuario=cliente, total=Decimal("200"), tipo_lente=tipo)
+            for _ in range(2):
+                DetallePedido.objects.create(
+                    pedido=pedido, producto=producto, cantidad=1, precio_unitario=Decimal("100")
+                )
+            esperados[pedido.pk] = tipo
+
+        # Un tipo sin renglones donde guardarlo frena la migración en vez de perderse
+        huerfano = Pedido.objects.create(usuario=cliente, total=Decimal("1"), tipo_lente="neutro")
+        with self.assertRaisesMessage(RuntimeError, str(huerfano.pk)):
+            self._migrar()
+        self._migrar(self.ANTES)
+        Pedido.objects.filter(pk=huerfano.pk).delete()
+
+        nuevos = self._migrar()
+        renglones = nuevos.get_model("pedidos", "DetallePedido").objects.all()
+        self.assertEqual(renglones.count(), 12)
+        for r in renglones:
+            self.assertEqual(r.tipo_lente, esperados[r.pedido_id], r.pedido_id)

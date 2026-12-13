@@ -48,6 +48,7 @@ def notificar_pedido_validado(pedido) -> None:
             "usuario_nombre": pedido.usuario.get_full_name() or pedido.usuario.email,
             "total": precio_ar(pedido.total),
             "estado": pedido.get_estado_display(),
+            "lentes": pedido.detalle_lentes,
         },
     )
 
@@ -81,5 +82,6 @@ def notificar_pedido_listo(pedido) -> None:
             "usuario_nombre": pedido.usuario.get_full_name() or pedido.usuario.email,
             "saldo": str(saldo),
             "detalle_pago": detalle_pago,
+            "lentes": pedido.detalle_lentes,
         },
     )

@@ -229,7 +229,7 @@ optica-demo/
 | `inventario` | CRUD de productos, control de stock mínimo, buscador/filtros/orden/paginación, carga de imágenes por archivo y actualización masiva de precios con selección manual | HU-02 |
 | `catalogo` | Grilla de productos con filtros (marca, categoría, precio, forma, material) | HU-04, HU-05 |
 | `vto` | Prueba Virtual 2D con OpenCV.js: detección facial Haar, overlay del armazón, calibración IPD, métricas de pruebas virtuales | HU-06, HU-07, HU-13 |
-| `pedidos` | Carrito → checkout (con o sin receta) → comprobante; máquina de estados; PDF de orden de trabajo | HU-03, HU-08, HU-09, HU-10, HU-11, HU-15 |
+| `pedidos` | Carrito → checkout (tipo de lente por armazón, con o sin receta) → comprobante; máquina de estados; PDF de orden de trabajo | HU-03, HU-08, HU-09, HU-10, HU-11, HU-15 |
 | `dashboard` | KPIs de ventas, gráficos Chart.js, alertas de stock crítico, exportación CSV | HU-12, HU-14 |
 | `integracion` | Webhooks fire-and-forget a n8n (pedido validado, pedido listo para retirar, stock crítico) y endpoint interno de purga de recetas | — |
 
@@ -243,7 +243,7 @@ optica-demo/
 | Catálogo | Grilla con filtros laterales combinables | HU-04, HU-05 |
 | **Prueba Virtual (VTO)** | OpenCV.js: detección facial Haar, overlay del armazón a escala, controles de ajuste manual; solo acepta fotos JPG o PNG, al elegirlas o al arrastrarlas | HU-06, HU-07 |
 | Carrito | Gestión en `localStorage`, badge animado, persistencia entre páginas | HU-08 |
-| Checkout / Pago simulado | Creación del pedido con precios tomados siempre de la base (si cambiaron respecto del carrito, se avisa y se reconfirma), descuento de stock atómico (dos clientes no pueden comprar la última unidad), comprobante con timeline | HU-09 |
+| Checkout / Pago simulado | Creación del pedido con precios tomados siempre de la base (si cambiaron respecto del carrito, se avisa y se reconfirma), descuento de stock atómico (dos clientes no pueden comprar la última unidad), comprobante con timeline. Cada armazón lleva su propio tipo de lente; si alguno es "Con receta", se carga una sola receta y la seña es el 40 % del total del pedido | HU-09 |
 | Panel operativo | Validar / Rechazar (repone el stock una sola vez) / Marcar Listo / Entregar; recetas adjuntas; registrar seña; alerta de pedidos demorados (pendientes de validación hace más de 12 horas, configurable con `PEDIDO_DEMORADO_HORAS`): aviso, filtro y filas resaltadas | HU-10 |
 | PDF orden de trabajo | Generado con ReportLab, incluye medidas de cada armazón, graduación, DNP y QR de verificación; un pedido "Con receta" sin esos datos completos no genera la orden y se indica qué falta. Los pedidos sin receta indican el tipo de lente y que no la requiere, y los ya purgados, que la receta se anonimizó | HU-11 |
 | Aviso de pedido listo | Al pasar a "Listo para Retirar" se envía un correo al cliente (n8n → MailHog) con el saldo a abonar en el local | HU-11 |
@@ -266,7 +266,8 @@ El comando `seed_demo` (que corre automáticamente al levantar) carga:
   disparar alertas HU-14
 - **Unos 133 pedidos**: 120 históricos en los últimos 11 meses (máximo 3 por día, sin domingos;
   60 % en los 6 meses más recientes) y el resto recientes, para recorrer la máquina de estados y
-  que "Hoy" y "Semana" tengan datos. Los motivos de rechazo corresponden al tipo de lente, las
+  que "Hoy" y "Semana" tengan datos. La mayoría lleva un armazón y algunos dos, con tipos de
+  lente combinados (p. ej. con receta + filtro azul). Los motivos de rechazo corresponden al tipo de lente, las
   recetas tienen graduaciones plausibles (ambos ojos parecidos) y la seña es anterior a la entrega
 - **Unas 800 pruebas virtuales** en sesiones (un cliente prueba de 2 a 6 modelos el mismo día).
   Parte de los pedidos está precedida por una sesión con el mismo armazón y el resto de las
@@ -278,7 +279,7 @@ presentación conviene regenerar la base ese mismo día (`docker compose down -v
 levantar).
 
 Al levantar, el seed corre solo si la base está vacía. El comando es **idempotente**: ejecutarlo más de una vez no duplica registros. Los pedidos con
-tipo de lente "Con receta" quedan con `consentimiento_receta_en` cargado (misma fecha que el
+algún armazón "Con receta" quedan con `consentimiento_receta_en` cargado (misma fecha que el
 pedido) para que el seed sea coherente con la regla real del checkout, y los pedidos ya
 Entregados/Rechazados quedan con `finalizado_en` seteado — así `purgar_recetas` tiene datos
 reales sobre los que actuar en la demo. Además, siempre queda un pedido "Con receta"
@@ -324,7 +325,7 @@ Orden de Trabajo Técnica usan esta vista en vez de enlazar `receta_imagen.url` 
 
 ### 2. Consentimiento en el checkout
 
-Cuando el cliente elige tipo de lente "Con receta", el checkout exige tildar:
+Cuando el cliente elige "Con receta" para al menos un armazón, el checkout exige tildar:
 
 > "Autorizo el uso de mi receta exclusivamente para la fabricación de mis lentes. Se
 > conservará durante **12** meses desde la entrega y luego se eliminará."

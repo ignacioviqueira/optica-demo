@@ -94,9 +94,9 @@ class Pedido(models.Model):
 
     class TipoLente(models.TextChoices):
         """
-        Determina el flujo comercial y técnico del pedido.
-        CON_RECETA es el único tipo que requiere seña y digitalización de receta.
-        Los demás son ventas de armazón sin trabajo de laboratorio.
+        Tipo de lente de cada armazón (se guarda en DetallePedido).
+        Si algún renglón es CON_RECETA, el pedido pide receta y seña; los demás
+        son ventas de armazón sin graduación.
         """
 
         CON_RECETA = "con_receta", "Con receta"
@@ -134,18 +134,12 @@ class Pedido(models.Model):
         verbose_name="Imagen de receta",
         validators=[FileExtensionValidator(["jpg", "jpeg", "png", "pdf"])],
     )
-    tipo_lente = models.CharField(
-        max_length=20,
-        choices=TipoLente.choices,
-        blank=True,
-        default="",
-    )
     # Seña: anticipo del 40 % cobrado en efectivo antes de enviar a laboratorio
     sena_pagada = models.BooleanField(default=False)
     sena_pagada_en = models.DateTimeField(null=True, blank=True)
     motivo_rechazo = models.TextField(blank=True)
     # Consentimiento del cliente para procesar su receta (dato de salud sensible).
-    # Obligatorio en el checkout cuando tipo_lente == CON_RECETA (HU-03).
+    # Obligatorio en el checkout si algún armazón es CON_RECETA (HU-03).
     consentimiento_receta_en = models.DateTimeField(
         null=True,
         blank=True,
@@ -176,9 +170,35 @@ class Pedido(models.Model):
         return self.estado == self.Estado.PENDIENTE_VALIDACION and self.fecha < self.limite_demora()
 
     @property
+    def tipos_lente(self) -> list[str]:
+        """Tipos de lente distintos del pedido, en el orden de sus renglones."""
+        return list(dict.fromkeys(d.tipo_lente for d in self.detalles.all() if d.tipo_lente))
+
+    @property
+    def requiere_receta(self) -> bool:
+        return self.TipoLente.CON_RECETA in self.tipos_lente
+
+    @property
+    def tipo_lente_resumen(self) -> str:
+        """Para listados con una sola celda: el tipo, o "Varios" si hay más de uno."""
+        tipos = self.tipos_lente
+        if len(tipos) > 1:
+            return "Varios"
+        return self.TipoLente(tipos[0]).label if tipos else ""
+
+    @property
+    def detalle_lentes(self) -> str:
+        """Tipo de lente renglón por renglón en una línea de texto (CSV y correos)."""
+        return "; ".join(
+            f"{d.producto.nombre}: {d.get_tipo_lente_display()}"
+            for d in self.detalles.all()
+            if d.tipo_lente
+        )
+
+    @property
     def datos_receta_faltantes(self) -> list[str]:
         """Datos obligatorios para fabricar que faltan (HU-11). Vacío si no lleva receta."""
-        if self.tipo_lente != self.TipoLente.CON_RECETA:
+        if not self.requiere_receta:
             return []
         campos = [
             ("esfera_od", "esfera OD"), ("cilindro_od", "cilindro OD"), ("eje_od", "eje OD"),
@@ -191,22 +211,27 @@ class Pedido(models.Model):
         ]
 
     @property
-    def nota_sin_receta(self) -> str:
-        """Aclaración para un tipo de lente sin receta: detalle, comprobante y orden de trabajo."""
-        if self.tipo_lente == self.TipoLente.RECAMBIO:
-            criterio = "se colocan los cristales actuales del cliente, sin nueva graduación"
-        else:
-            criterio = "no requiere receta de graduación"
-        return f"{self.get_tipo_lente_display()} — {criterio}."
+    def notas_sin_receta(self) -> list[str]:
+        """
+        Aclaraciones de los armazones sin receta: detalle, comprobante y orden de
+        trabajo. Con más de un tipo en el pedido, cada una nombra su armazón.
+        """
+        notas = [(d.producto.nombre, d.nota_sin_receta) for d in self.detalles.all()]
+        if len(self.tipos_lente) > 1:
+            return [f"{nombre}: {nota}" for nombre, nota in notas if nota]
+        return list(dict.fromkeys(nota for _, nota in notas if nota))
 
     @property
     def requiere_sena(self) -> bool:
-        """Solo los pedidos con receta requieren seña; los demás se pagan al retirar."""
-        return self.tipo_lente == self.TipoLente.CON_RECETA
+        """Con al menos un armazón con receta hay seña; si no, se paga al retirar."""
+        return self.requiere_receta
 
     @property
     def sena_monto(self) -> Decimal:
-        """40 % del total redondeado al peso entero (política comercial de la óptica)."""
+        """
+        40 % del total del pedido (todos los armazones), redondeado al peso entero
+        (política comercial de la óptica).
+        """
         if not self.requiere_sena:
             return Decimal("0")
         return (self.total * _SENA_PORCENTAJE).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
@@ -236,13 +261,31 @@ class DetallePedido(models.Model):
     producto = models.ForeignKey(Producto, on_delete=models.PROTECT, related_name="detalles")
     cantidad = models.PositiveIntegerField()
     precio_unitario = models.DecimalField(max_digits=10, decimal_places=2)
+    tipo_lente = models.CharField(
+        max_length=20,
+        choices=Pedido.TipoLente.choices,
+        blank=True,
+        default="",
+    )
 
     class Meta:
         verbose_name = "Detalle de Pedido"
         verbose_name_plural = "Detalles de Pedido"
+        ordering = ["pk"]
 
     def __str__(self):
         return f"{self.cantidad}× {self.producto} @ ${self.precio_unitario}"
+
+    @property
+    def nota_sin_receta(self) -> str:
+        """Aclaración de un armazón sin receta; vacía si lleva receta o no tiene tipo."""
+        if self.tipo_lente in ("", Pedido.TipoLente.CON_RECETA):
+            return ""
+        if self.tipo_lente == Pedido.TipoLente.RECAMBIO:
+            criterio = "se colocan los cristales actuales del cliente, sin nueva graduación"
+        else:
+            criterio = "no requiere receta de graduación"
+        return f"{self.get_tipo_lente_display()} — {criterio}."
 
     @property
     def subtotal(self) -> Decimal:

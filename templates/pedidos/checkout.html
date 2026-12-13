@@ -50,76 +50,46 @@
         {% csrf_token %}
         <input type="hidden" name="carrito_json" id="carrito-json-input">
 
-        <!-- ── Tipo de lente ─────────────────────────────────────── -->
+        <!-- ── Tipo de lente de cada armazón ─────────────────────── -->
         <div class="card border-0 shadow-sm mb-3">
           <div class="card-header bg-white fw-semibold">
-            Tipo de lente
+            Tipo de lente de cada armazón
             <span class="text-danger ms-1" aria-hidden="true">*</span>
           </div>
           <div class="card-body pb-2">
 
-            <div class="d-flex flex-column gap-2" id="tipo-lente-opciones">
+            <div class="d-flex flex-column gap-2" id="tipo-lente-opciones"></div>
 
-              <label class="tipo-lente-card d-flex align-items-start gap-2 border rounded-2 p-3"
-                     for="tl-con_receta">
-                <input type="radio" class="form-check-input mt-1 flex-shrink-0"
-                       id="tl-con_receta" name="tipo_lente" value="con_receta" required>
-                <div>
-                  <div class="fw-semibold" style="font-size:.875rem;">Con receta</div>
-                  <div class="text-muted" style="font-size:.76rem;">
-                    Ingresá los datos de graduación o adjuntá la imagen de la receta.
-                  </div>
-                </div>
-              </label>
+            <template id="tpl-tipo-lente">
+              <div>
+                <label class="form-label small fw-semibold mb-1"></label>
+                <select class="form-select form-select-sm tipo-lente" required>
+                  <option value="">Elegí el tipo de lente…</option>
+                  {% for valor, etiqueta in tipos_lente %}
+                  <option value="{{ valor }}">{{ etiqueta }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+            </template>
 
-              <label class="tipo-lente-card d-flex align-items-start gap-2 border rounded-2 p-3"
-                     for="tl-filtro_azul">
-                <input type="radio" class="form-check-input mt-1 flex-shrink-0"
-                       id="tl-filtro_azul" name="tipo_lente" value="filtro_azul">
-                <div>
-                  <div class="fw-semibold" style="font-size:.875rem;">Filtro de luz azul</div>
-                  <div class="text-muted" style="font-size:.76rem;">
-                    Sin graduación, ideal para trabajar frente a pantallas.
-                  </div>
-                </div>
-              </label>
+            <ul class="list-unstyled text-muted mt-3 mb-0" style="font-size:.76rem;">
+              <li><strong>Con receta:</strong> ingresás los datos de graduación o adjuntás la imagen.</li>
+              <li><strong>Filtro de luz azul:</strong> sin graduación, ideal para trabajar frente a pantallas.</li>
+              <li><strong>Recambio de armazón:</strong> cambiás solo el armazón: se colocan tus cristales actuales, sin nueva graduación.</li>
+              <li><strong>Lente neutro (sin aumento):</strong> armazón con lente neutro, sin corrección.</li>
+            </ul>
 
-              <label class="tipo-lente-card d-flex align-items-start gap-2 border rounded-2 p-3"
-                     for="tl-recambio">
-                <input type="radio" class="form-check-input mt-1 flex-shrink-0"
-                       id="tl-recambio" name="tipo_lente" value="recambio">
-                <div>
-                  <div class="fw-semibold" style="font-size:.875rem;">Recambio de armazón</div>
-                  <div class="text-muted" style="font-size:.76rem;">
-                    Cambiás solo el armazón: se colocan tus cristales actuales, sin nueva graduación.
-                  </div>
-                </div>
-              </label>
-
-              <label class="tipo-lente-card d-flex align-items-start gap-2 border rounded-2 p-3"
-                     for="tl-neutro">
-                <input type="radio" class="form-check-input mt-1 flex-shrink-0"
-                       id="tl-neutro" name="tipo_lente" value="neutro">
-                <div>
-                  <div class="fw-semibold" style="font-size:.875rem;">Lente neutro (sin aumento)</div>
-                  <div class="text-muted" style="font-size:.76rem;">
-                    Armazón con lente neutro, sin corrección.
-                  </div>
-                </div>
-              </label>
-
-            </div>
-
-            <!-- Aviso de seña — solo para "Con receta" -->
+            <!-- Aviso de seña — si algún armazón es "Con receta" -->
             <div id="aviso-sena" class="d-none mt-3">
               <div class="alert alert-info py-2 small mb-0">
                 <strong>Seña en efectivo requerida (40%).</strong>
-                Los lentes recetados requieren una seña que se abona en el local
-                para iniciar la fabricación. El saldo restante se abona al retirar.
+                Tu pedido incluye lentes con receta: la seña es el 40% del total del
+                pedido y se abona en el local para iniciar la fabricación. El saldo
+                restante se abona al retirar.
               </div>
             </div>
 
-            <!-- Bloque de prescripción — solo para "Con receta" -->
+            <!-- Bloque de prescripción — una sola vez, si algún armazón es "Con receta" -->
             <div id="bloque-receta" class="d-none border-top mt-3 pt-3">
 
               <!-- OD -->
@@ -200,7 +170,7 @@
                      name="receta_imagen" accept=".jpg,.jpeg,.png,.pdf" id="input-receta">
               <div class="form-text">JPG, PNG o PDF (máx. 5 MB).</div>
 
-              <!-- Consentimiento: obligatorio para tipo_lente == con_receta -->
+              <!-- Consentimiento: obligatorio si algún armazón es con_receta -->
               <div class="form-check mt-3 border-top pt-3">
                 <input class="form-check-input" type="checkbox"
                        name="consentimiento_receta" id="consentimiento_receta">
@@ -231,23 +201,22 @@
 <script>
 document.addEventListener("DOMContentLoaded", () => {
 
-  // ── Mostrar/ocultar bloque de prescripción según tipo_lente ──────
+  // ── Mostrar/ocultar bloque de prescripción según los tipos elegidos ──
   const bloqueReceta = document.getElementById("bloque-receta");
-  const radios = document.querySelectorAll('input[name="tipo_lente"]');
+  const opciones = document.getElementById("tipo-lente-opciones");
 
   const avisoSena = document.getElementById("aviso-sena");
 
   function actualizarBloque() {
-    const sel = document.querySelector('input[name="tipo_lente"]:checked');
-    const esConReceta = sel && sel.value === "con_receta";
+    const esConReceta = [...opciones.querySelectorAll("select.tipo-lente")]
+      .some(s => s.value === "con_receta");
     bloqueReceta.classList.toggle("d-none", !esConReceta);
     avisoSena.classList.toggle("d-none", !esConReceta);
     // Obligatorio solo mientras se ve: un "required" oculto bloquea el envío en silencio.
-    document.getElementById("consentimiento_receta").required = Boolean(esConReceta);
+    document.getElementById("consentimiento_receta").required = esConReceta;
   }
 
-  radios.forEach(r => r.addEventListener("change", actualizarBloque));
-  actualizarBloque();
+  opciones.addEventListener("change", actualizarBloque);
 
   // ── Validación de campos de prescripción ─────────────────────────
   const MSG_PASO = "La graduación va en pasos de 0,25 (ej: −2,50 / −2,75).";
@@ -305,6 +274,19 @@ document.addEventListener("DOMContentLoaded", () => {
       </tr>`);
   });
   document.getElementById("resumen-total").textContent = fmt(total);
+
+  // ── Un selector de tipo de lente por armazón ──────────────────────
+  const plantilla = document.getElementById("tpl-tipo-lente");
+  carrito.forEach(item => {
+    const fila = plantilla.content.cloneNode(true);
+    const etiqueta = fila.querySelector("label");
+    const select = fila.querySelector("select");
+    select.id = select.name = `tipo_lente_${item.id}`;
+    etiqueta.htmlFor = select.id;
+    etiqueta.textContent = item.cantidad > 1 ? `${item.nombre} (×${item.cantidad})` : item.nombre;
+    opciones.appendChild(fila);
+  });
+  actualizarBloque();
 
   document.getElementById("form-checkout").addEventListener("submit", e => {
     const currentCart = JSON.parse(localStorage.getItem("carrito") || "[]");

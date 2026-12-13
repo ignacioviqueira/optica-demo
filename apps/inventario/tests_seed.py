@@ -114,7 +114,7 @@ class InvariantesDelDashboard:
         pendientes = Pedido.objects.filter(estado=E.PENDIENTE_VALIDACION)
         self.assertEqual(sum(p.demorado for p in pendientes), 2)
         plan_b = pendientes.get(usuario__email="cliente@optica.demo")
-        self.assertEqual(plan_b.tipo_lente, "con_receta")
+        self.assertEqual(plan_b.tipos_lente, ["con_receta"])
         self.assertFalse(plan_b.sena_pagada)
         self.assertTrue(plan_b.receta_imagen)
         self.assertEqual(plan_b.datos_receta_faltantes, [])
@@ -129,7 +129,7 @@ class SeedCoherenteTest(InvariantesDelDashboard, DatosSembrados):
         rechazados = Pedido.objects.filter(estado=E.RECHAZADO)
         usados = set()
         for p in rechazados:
-            con_receta = p.tipo_lente == "con_receta"
+            con_receta = p.requiere_receta
             lista = seed_demo.MOTIVOS_CON_RECETA if con_receta else seed_demo.MOTIVOS_SIN_RECETA
             self.assertIn(p.motivo_rechazo, lista, p.pk)
             self.assertFalse(p.sena_pagada, p.pk)
@@ -137,7 +137,9 @@ class SeedCoherenteTest(InvariantesDelDashboard, DatosSembrados):
         self.assertGreater(len(usados), 4)
 
     def test_cada_motivo_se_ve_en_la_receta(self):
-        for p in Pedido.objects.filter(estado=E.RECHAZADO, tipo_lente="con_receta"):
+        for p in Pedido.objects.filter(
+            estado=E.RECHAZADO, detalles__tipo_lente="con_receta"
+        ).distinct():
             if p.motivo_rechazo == seed_demo.MOTIVO_ILEGIBLE:
                 self.assertTrue(p.receta_imagen, p.pk)
                 self.assertIsNone(p.receta, p.pk)
@@ -150,7 +152,26 @@ class SeedCoherenteTest(InvariantesDelDashboard, DatosSembrados):
                 self.assertLessEqual(p.receta.esfera_od, Decimal("-4"), p.pk)
 
     def test_no_hay_pedidos_de_lentes_de_descanso(self):
-        self.assertFalse(Pedido.objects.filter(tipo_lente=Pedido.TipoLente.DESCANSO).exists())
+        validos = set(Pedido.TipoLente.values) - {Pedido.TipoLente.DESCANSO}
+        usados = set(DetallePedido.objects.values_list("tipo_lente", flat=True))
+        self.assertLessEqual(usados, validos)
+
+    def test_la_mayoria_lleva_un_armazon_y_algunos_dos_combinados(self):
+        pedidos = list(Pedido.objects.prefetch_related("detalles"))
+        renglones = Counter(len(p.detalles.all()) for p in pedidos)
+        self.assertEqual(set(renglones), {1, 2})
+        self.assertGreater(renglones[1], renglones[2] * 3)
+        mixtos = [p for p in pedidos if len(p.tipos_lente) > 1]
+        self.assertTrue(any(set(p.tipos_lente) == {"con_receta", "filtro_azul"} for p in mixtos))
+        for p in mixtos:
+            self.assertFalse({"con_receta", "recambio"} <= set(p.tipos_lente), p.pk)
+        for estado in (E.EN_PROCESO, E.LISTO_RETIRAR):
+            self.assertTrue(
+                any(p.estado == estado and p.requiere_receta for p in mixtos), estado
+            )
+        for p in mixtos:
+            if p.requiere_receta and p.sena_pagada:  # seña sobre el total, no por renglón
+                self.assertEqual(p.sena_monto, (p.total * Decimal("0.4")).quantize(Decimal("1"), "ROUND_HALF_UP"))
 
     def test_las_recetas_son_plausibles(self):
         por_cliente = defaultdict(list)
@@ -203,7 +224,7 @@ class SeedCoherenteTest(InvariantesDelDashboard, DatosSembrados):
                 if p.estado == E.ENTREGADO:
                     self.assertLess(p.sena_pagada_en, p.finalizado_en, p.pk)
             fabricado = p.estado in (E.EN_PROCESO, E.LISTO_RETIRAR, E.ENTREGADO)
-            self.assertEqual(p.sena_pagada, fabricado and p.tipo_lente == "con_receta", p.pk)
+            self.assertEqual(p.sena_pagada, fabricado and p.requiere_receta, p.pk)
             if p.finalizado_en:
                 self.assertGreaterEqual(p.finalizado_en, p.fecha, p.pk)
             self.assertEqual(bool(p.finalizado_en), p.estado in (E.ENTREGADO, E.RECHAZADO), p.pk)
@@ -214,8 +235,8 @@ class SeedCoherenteTest(InvariantesDelDashboard, DatosSembrados):
 
     def test_con_receta_una_unidad_por_armazon_y_total_correcto(self):
         for p in Pedido.objects.prefetch_related("detalles"):
-            if p.tipo_lente == "con_receta":
-                self.assertTrue(all(d.cantidad == 1 for d in p.detalles.all()), p.pk)
+            con_receta = [d for d in p.detalles.all() if d.tipo_lente == "con_receta"]
+            self.assertTrue(all(d.cantidad == 1 for d in con_receta), p.pk)
             self.assertEqual(p.total, sum(d.cantidad * d.precio_unitario for d in p.detalles.all()))
 
     def test_cada_cliente_se_registra_antes_de_comprar_o_probar(self):

@@ -55,10 +55,10 @@
           <div class="col-sm-6">
             <div class="text-muted small mb-1">Tipo de lente</div>
             <div>
-              {% if pedido.tipo_lente %}
+              {% if pedido.tipo_lente_resumen %}
                 <span class="badge rounded-pill fw-semibold"
                       style="background:#eff6ff;color:#1d4ed8;font-size:.75rem;">
-                  {{ pedido.get_tipo_lente_display }}
+                  {{ pedido.tipo_lente_resumen }}
                 </span>
               {% else %}
                 <span class="text-muted small">—</span>
@@ -84,8 +84,8 @@
             <span class="fw-bold">${{ pedido.saldo|precio_ar }}</span>
           </div>
           <p class="text-muted mt-2 mb-0" style="font-size:.72rem;">
-            Los lentes recetados requieren una seña del 40% para iniciar la fabricación.
-            El saldo se abona al retirar.
+            Los lentes recetados requieren una seña del 40% del total del pedido para
+            iniciar la fabricación. El saldo se abona al retirar.
           </p>
         </div>
         {% endif %}
@@ -117,6 +117,7 @@
           <thead class="table-light">
             <tr>
               <th>Producto</th>
+              <th>Tipo de lente</th>
               <th class="text-center">Cant.</th>
               <th class="text-end">Subtotal</th>
             </tr>
@@ -125,6 +126,7 @@
             {% for d in pedido.detalles.all %}
             <tr>
               <td>{{ d.producto.nombre }}</td>
+              <td>{{ d.get_tipo_lente_display|default:"—" }}</td>
               <td class="text-center">{{ d.cantidad }}</td>
               <td class="text-end">${{ d.subtotal|precio_ar }}</td>
             </tr>
@@ -132,13 +134,13 @@
           </tbody>
           <tfoot class="fw-bold">
             <tr>
-              <td colspan="2" class="text-end">Total:</td>
+              <td colspan="3" class="text-end">Total:</td>
               <td class="text-end">${{ pedido.total|precio_ar }}</td>
             </tr>
           </tfoot>
         </table>
 
-        {% if pedido.tipo_lente == "con_receta" %}
+        {% if pedido.requiere_receta %}
           {% if pedido.consentimiento_receta_en %}
           <p class="text-muted small mt-2 mb-1">
             Consentimiento otorgado el {{ pedido.consentimiento_receta_en|date:"d/m/Y" }}
@@ -192,11 +194,12 @@
             Receta no adjuntada — presentala al retirar el pedido.
           </div>
           {% endif %}
-        {% elif pedido.tipo_lente %}
-        <div class="alert alert-light border py-2 mt-2 small text-muted">
-          {{ pedido.nota_sin_receta }}
-        </div>
         {% endif %}
+        {% for nota in pedido.notas_sin_receta %}
+        <div class="alert alert-light border py-2 mt-2 small text-muted">
+          {{ nota }}
+        </div>
+        {% endfor %}
       </div>
     </div>
 

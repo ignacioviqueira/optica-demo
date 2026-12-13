@@ -142,14 +142,15 @@
           <td class="small text-nowrap">{{ pedido.fecha|date:"d/m/Y H:i" }}</td>
           <td class="text-end num">${{ pedido.total|precio_ar }}</td>
           <td class="text-center">
-            {% if pedido.tipo_lente %}
-            <span class="badge rounded-pill"
-                  style="background:#eff6ff;color:#1d4ed8;font-size:.65rem;white-space:normal;max-width:80px;">
-              {{ pedido.get_tipo_lente_display }}
-            </span>
+            {% for d in pedido.detalles.all %}
+            {% if d.tipo_lente %}
+            <div class="text-xs lh-tight mb-1">
+              <span class="text-muted">{{ d.producto.nombre }}:</span>
+              <span class="fw-semibold" style="color:#1d4ed8;">{{ d.get_tipo_lente_display }}</span>
+            </div>
             {% endif %}
+            {% endfor %}
             {% if pedido.requiere_sena %}
-            <br>
             {% if pedido.sena_pagada %}
             <span class="badge mt-1"
                   style="background:#dcfce7;color:#166534;font-size:.62rem;">Seña ✓</span>
