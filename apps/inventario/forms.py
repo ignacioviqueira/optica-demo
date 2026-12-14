@@ -4,7 +4,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from PIL import Image, UnidentifiedImageError
 
-from .models import Producto
+from .models import Producto, ProductoImagen
 
 _INPUT = "form-control"
 _SELECT = "form-select"
@@ -47,6 +47,27 @@ def normalizar_marca(valor: str) -> str:
     return re.sub(r"[\s\-]+", "", valor or "").lower()
 
 
+class VariosArchivosInput(forms.FileInput):
+    allow_multiple_selected = True
+
+
+class VariasImagenesField(forms.ImageField):
+    """ImageField que acepta varios archivos y valida cada uno."""
+
+    widget = VariosArchivosInput
+
+    def clean(self, data, initial=None):
+        archivos = data if isinstance(data, (list, tuple)) else [data]
+        limpiar = super().clean
+        limpios = []
+        for archivo in filter(None, archivos):
+            try:
+                limpios.append(limpiar(archivo))
+            except ValidationError as error:
+                raise ValidationError(f"{archivo.name}: {error.messages[0]}") from error
+        return limpios
+
+
 class ProductoForm(forms.ModelForm):
     forma = forms.ChoiceField(
         choices=FORMAS, required=False, widget=forms.Select(attrs={"class": _SELECT})
@@ -60,6 +81,18 @@ class ProductoForm(forms.ModelForm):
     stock_inicial = forms.IntegerField(required=False, widget=forms.HiddenInput)
     precio_inicial = forms.DecimalField(required=False, widget=forms.HiddenInput)
 
+    # Imágenes de catálogo: se guardan como ProductoImagen
+    imagenes_nuevas = VariasImagenesField(
+        label="Imágenes del catálogo",
+        required=False,
+        widget=VariosArchivosInput(
+            attrs={"class": _INPUT, "accept": "image/jpeg,image/png,image/webp"}
+        ),
+    )
+    # Id de una imagen ya cargada, o "nueva:<posición>" para una de las que se suben
+    principal = forms.CharField(label="Imagen principal", required=False)
+    quitar = forms.MultipleChoiceField(label="Quitar imágenes", required=False)
+
     class Meta:
         model = Producto
         fields = [
@@ -71,7 +104,6 @@ class ProductoForm(forms.ModelForm):
             "stock_minimo",
             "material",
             "forma",
-            "imagen_subida",
             "imagen_vto_subida",
             "activo",
         ]
@@ -84,9 +116,6 @@ class ProductoForm(forms.ModelForm):
             "precio": forms.NumberInput(attrs={"class": _INPUT, "step": "0.01"}),
             "stock_actual": forms.NumberInput(attrs={"class": _INPUT, "min": "0"}),
             "stock_minimo": forms.NumberInput(attrs={"class": _INPUT, "min": "0"}),
-            "imagen_subida": forms.FileInput(
-                attrs={"class": _INPUT, "accept": "image/jpeg,image/png,image/webp"}
-            ),
             "imagen_vto_subida": forms.FileInput(
                 attrs={"class": _INPUT, "accept": "image/png"}
             ),
@@ -101,7 +130,6 @@ class ProductoForm(forms.ModelForm):
             "stock_actual": "Stock actual",
             "stock_minimo": "Stock mínimo",
             "activo": "Visible en el catálogo",
-            "imagen_subida": "Imagen del catálogo",
             "imagen_vto_subida": "Imagen para la prueba virtual (VTO)",
         }
 
@@ -110,6 +138,10 @@ class ProductoForm(forms.ModelForm):
         if self.instance.pk:
             self.fields["stock_inicial"].initial = self.instance.stock_actual
             self.fields["precio_inicial"].initial = self.instance.precio
+        self.imagenes_actuales = (
+            list(self.instance.imagenes.all()) if self.instance.pk else []
+        )
+        self.fields["quitar"].choices = [(str(i.pk), i.pk) for i in self.imagenes_actuales]
         self.marcas_existentes = list(
             Producto.objects.order_by("marca").values_list("marca", flat=True).distinct()
         )
@@ -173,13 +205,25 @@ class ProductoForm(forms.ModelForm):
         if archivo.size > _MAX_IMAGEN_BYTES:
             raise ValidationError("La imagen no puede superar los 5 MB.")
 
-    def clean_imagen_subida(self):
-        archivo = self.cleaned_data.get("imagen_subida")
-        if not archivo or not hasattr(archivo, "content_type"):
-            # Sin archivo nuevo, o es el valor ya guardado (edición sin cambios).
-            return archivo
-        self._validar_imagen_generica(archivo)
-        return archivo
+    def clean_imagenes_nuevas(self):
+        archivos = self.cleaned_data.get("imagenes_nuevas") or []
+        for archivo in archivos:
+            try:
+                self._validar_imagen_generica(archivo)
+            except ValidationError as error:
+                raise ValidationError(f"{archivo.name}: {error.messages[0]}") from error
+        return archivos
+
+    def miniaturas(self) -> list[dict]:
+        """Imágenes ya cargadas, con las marcas tal como las dejó quien edita."""
+        quitar = self["quitar"].value() or []
+        elegida = self["principal"].value()
+        if elegida not in [str(i.pk) for i in self.imagenes_actuales]:
+            elegida = next((str(i.pk) for i in self.imagenes_actuales if i.es_principal), None)
+        return [
+            {"imagen": i, "principal": str(i.pk) == elegida, "quitar": str(i.pk) in quitar}
+            for i in sorted(self.imagenes_actuales, key=lambda i: not i.es_principal)
+        ]
 
     def clean_imagen_vto_subida(self):
         archivo = self.cleaned_data.get("imagen_vto_subida")
@@ -218,4 +262,24 @@ class ProductoForm(forms.ModelForm):
             )
         if commit:
             producto.save()
+            self._guardar_imagenes(producto)
         return producto
+
+    def _guardar_imagenes(self, producto):
+        """Agrega las imágenes subidas, aplica la principal elegida y quita las marcadas."""
+        orden = max((i.orden for i in self.imagenes_actuales), default=-1) + 1
+        nuevas = [
+            ProductoImagen.objects.create(producto=producto, archivo=archivo, orden=orden + n)
+            for n, archivo in enumerate(self.cleaned_data["imagenes_nuevas"])
+        ]
+        quitar = self.cleaned_data["quitar"]
+        candidatas = {f"nueva:{n}": imagen for n, imagen in enumerate(nuevas)}
+        candidatas.update(
+            {str(i.pk): i for i in self.imagenes_actuales if str(i.pk) not in quitar}
+        )
+        elegida = candidatas.get(self.cleaned_data["principal"])
+        if elegida:
+            elegida.hacer_principal()
+        for imagen in self.imagenes_actuales:
+            if str(imagen.pk) in quitar:
+                imagen.delete()

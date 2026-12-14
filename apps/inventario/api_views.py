@@ -18,7 +18,11 @@ class ProductoListAPIView(generics.ListAPIView):
     serializer_class = ProductoSerializer
 
     def get_queryset(self):
-        qs = Producto.objects.filter(activo=True).select_related("categoria")
+        qs = (
+            Producto.objects.filter(activo=True)
+            .select_related("categoria")
+            .prefetch_related("imagenes")
+        )
         p = self.request.query_params
 
         if cat := p.get("categoria"):

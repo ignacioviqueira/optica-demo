@@ -386,10 +386,14 @@ Las fotos del catálogo y los PNG del probador virtual **no son datos sensibles*
 viven separadas de las recetas: Gerencia las sube como archivo desde el formulario de
 producto (JPG/PNG/WebP, máx. 5 MB; la del VTO debe ser un PNG con canal alfa) y se guardan en
 `media/productos/` y `media/productos/vto/`, que `optica/urls.py` sirve públicamente. El
-volumen `media_data` de `docker-compose.yml` las conserva entre reinicios. Los productos
-sembrados originalmente siguen usando sus archivos de `static/productos/`: el modelo
-(`Producto.imagen_url` / `imagen_vto_url`) resuelve cuál mostrar, y ningún template ni
-serializer lee las rutas directamente.
+volumen `media_data` de `docker-compose.yml` las conserva entre reinicios.
+
+Cada producto admite **varias imágenes de catálogo** (`ProductoImagen`), con una sola
+principal: es la que muestran el catálogo y el inventario, y la primera de la galería de la
+ficha. Si se quita, pasa a serlo la siguiente; sin imágenes se muestra la imagen por defecto.
+La del VTO sigue siendo una sola. Los productos sembrados usan sus archivos de
+`static/productos/`: el modelo (`imagen_url`, `imagenes_galeria`, `imagen_vto_url`) resuelve
+el origen de cada uno, y ningún template ni serializer lee las rutas directamente.
 
 ---
 
@@ -402,13 +406,13 @@ docker compose run --rm web python manage.py test
 ```
 
 ```
-Ran 527 tests — OK (0 failures, 0 errors; ~5 min)
+Ran 548 tests — OK (0 failures, 0 errors; ~6 min)
 ```
 
 | Módulo | Qué se prueba |
 |---|---|
 | `cuentas` | Login, registro, bloqueo de cuenta, redirección por rol |
-| `inventario` | CRUD, descuento/reposición de stock, filtros por forma/material, orden y paginación, marca duplicada, subida y validación de imágenes (tipo, tamaño, PNG con alfa), imágenes static vs. media, selección manual de precios (solo cambian los IDs enviados), redondeo a la centena en el sentido del ajuste, confirmación de un solo uso, edición con ventas simultáneas, galería tras subir una imagen, historial con detalle, precio de pedidos intacto, normalización de datos y seed |
+| `inventario` | CRUD, descuento/reposición de stock, filtros por forma/material, orden y paginación, marca duplicada, subida y validación de imágenes (tipo, tamaño, PNG con alfa), imágenes static vs. media, selección manual de precios (solo cambian los IDs enviados), redondeo a la centena en el sentido del ajuste, confirmación de un solo uso, edición con ventas simultáneas, varias imágenes por producto con una principal (y su migración), historial con detalle, precio de pedidos intacto, normalización de datos y seed |
 | `pedidos` | Máquina de estados, cálculo de seña, validación/rechazo, PDF, consentimiento de receta, acceso protegido a `receta_imagen`, comando `purgar_recetas` y endpoint interno de purga, coherencia del seed, precio tomado de la base en el checkout, pedidos demorados, medidas y datos obligatorios en la orden de trabajo, aviso de pedido listo, volver a comprar, línea de tiempo, concurrencia de stock con hilos reales (última unidad, rechazo doble, validar contra rechazar, deadlock) |
 | `vto` | Registro de eventos VTO, métricas de conversión |
 | `dashboard` | KPIs, cálculo de tasa de rechazo, exportación CSV, redirección sin rol Gerencia, bajo movimiento, ranking y comparación de pruebas virtuales, etiquetas de estado |

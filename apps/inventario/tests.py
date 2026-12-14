@@ -7,14 +7,19 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client, TestCase, override_settings
+from django.core.management import call_command
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import clear_url_caches, reverse
 from PIL import Image
 
 from apps.pedidos.models import DetallePedido, Pedido
 
+from .management.commands import seed_demo
 from .models import (
     ActualizacionPrecioMasiva,
     Categoria,
@@ -872,33 +877,34 @@ class SubidaImagenesTest(MediaTestCase):
     # ── imagen principal ──────────────────────────────────────────────────
 
     def test_sube_jpg_valido_a_media(self):
-        r = self._post({"imagen_subida": subida("foto.jpg", jpg_bytes(), "image/jpeg")})
+        r = self._post({"imagenes_nuevas": subida("foto.jpg", jpg_bytes(), "image/jpeg")})
         self.assertEqual(r.status_code, 302)
         p = Producto.objects.get(marca="Marca Nueva")
-        self.assertTrue(p.imagen_subida.name.startswith("productos/"))
-        self.assertTrue(p.imagen_subida.storage.exists(p.imagen_subida.name))
-        self.assertEqual(p.imagen_url, p.imagen_subida.url)
+        archivo = p.imagenes.get().archivo
+        self.assertTrue(archivo.name.startswith("productos/"))
+        self.assertTrue(archivo.storage.exists(archivo.name))
+        self.assertEqual(p.imagen_url, archivo.url)
         self.assertTrue(p.imagen_url.startswith("/media/productos/"))
 
     def test_acepta_png_y_webp(self):
-        r1 = self._post({"imagen_subida": subida("a.png", png_bytes(alpha=False), "image/png")})
+        r1 = self._post({"imagenes_nuevas": subida("a.png", png_bytes(alpha=False), "image/png")})
         r2 = self._post(
-            {"imagen_subida": subida("b.webp", webp_bytes(), "image/webp")}, marca="Otra Marca"
+            {"imagenes_nuevas": subida("b.webp", webp_bytes(), "image/webp")}, marca="Otra Marca"
         )
         self.assertEqual((r1.status_code, r2.status_code), (302, 302))
 
     def test_rechaza_tipo_no_permitido(self):
-        r = self._post({"imagen_subida": subida("foto.gif", b"GIF89a" + b"0" * 30, "image/gif")})
+        r = self._post({"imagenes_nuevas": subida("foto.gif", b"GIF89a" + b"0" * 30, "image/gif")})
         self.assertEqual(r.status_code, 200)
         self.assertFalse(Producto.objects.filter(marca="Marca Nueva").exists())
 
     def test_rechaza_archivo_que_no_es_imagen(self):
-        r = self._post({"imagen_subida": subida("falsa.jpg", b"esto no es una imagen", "image/jpeg")})
+        r = self._post({"imagenes_nuevas": subida("falsa.jpg", b"esto no es una imagen", "image/jpeg")})
         self.assertEqual(r.status_code, 200)
         self.assertFalse(Producto.objects.filter(marca="Marca Nueva").exists())
 
     def test_rechaza_extension_que_no_coincide(self):
-        r = self._post({"imagen_subida": subida("foto.bmp", jpg_bytes(), "image/jpeg")})
+        r = self._post({"imagenes_nuevas": subida("foto.bmp", jpg_bytes(), "image/jpeg")})
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "JPG, PNG o WebP")
 
@@ -907,7 +913,7 @@ class SubidaImagenesTest(MediaTestCase):
         buf = io.BytesIO()
         grande.save(buf, "PNG")
         self.assertGreater(len(buf.getvalue()), 5 * 1024 * 1024)
-        r = self._post({"imagen_subida": subida("grande.png", buf.getvalue(), "image/png")})
+        r = self._post({"imagenes_nuevas": subida("grande.png", buf.getvalue(), "image/png")})
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "5 MB")
         self.assertFalse(Producto.objects.filter(marca="Marca Nueva").exists())
@@ -939,27 +945,16 @@ class SubidaImagenesTest(MediaTestCase):
     # ── edición ───────────────────────────────────────────────────────────
 
     def test_editar_sin_nueva_imagen_conserva_la_anterior(self):
-        self._post({"imagen_subida": subida("foto.jpg", jpg_bytes(), "image/jpeg")})
+        self._post({"imagenes_nuevas": subida("foto.jpg", jpg_bytes(), "image/jpeg")})
         p = Producto.objects.get(marca="Marca Nueva")
-        antes = p.imagen_subida.name
+        antes = p.imagen_url
         r = self.client.post(
             reverse("inventario:editar", args=[p.pk]), datos_form(nombre="Renombrado")
         )
         self.assertEqual(r.status_code, 302)
-        p.refresh_from_db()
+        p = Producto.objects.get(pk=p.pk)
         self.assertEqual(p.nombre, "Renombrado")
-        self.assertEqual(p.imagen_subida.name, antes)
-
-    def test_editar_con_nueva_imagen_la_reemplaza(self):
-        self._post({"imagen_subida": subida("foto.jpg", jpg_bytes(), "image/jpeg")})
-        p = Producto.objects.get(marca="Marca Nueva")
-        antes = p.imagen_subida.name
-        self.client.post(
-            reverse("inventario:editar", args=[p.pk]),
-            datos_form(imagen_subida=subida("otra.png", png_bytes(alpha=False), "image/png")),
-        )
-        p.refresh_from_db()
-        self.assertNotEqual(p.imagen_subida.name, antes)
+        self.assertEqual(p.imagen_url, antes)
 
     def test_formulario_tiene_enctype_multipart_y_ayuda_vto(self):
         r = self.client.get(reverse("inventario:nuevo"))
@@ -976,28 +971,31 @@ class ResolucionImagenesTest(MediaTestCase):
         self.cat = Categoria.objects.create(nombre="Armazones")
         self.cliente = make_user("res_c@test.com", "cliente")
 
-    def _prod(self, **kw):
-        return Producto.objects.create(
+    def _prod(self, estatica=None, **kw):
+        producto = Producto.objects.create(
             nombre=kw.pop("nombre", "X"), marca=kw.pop("marca", "M"), precio=Decimal("1000"),
             stock_actual=5, stock_minimo=1, categoria=self.cat, **kw,
         )
+        if estatica:
+            ProductoImagen.objects.create(producto=producto, imagen=estatica)
+        return producto
+
+    def _subir(self, producto, nombre):
+        imagen = ProductoImagen(producto=producto)
+        imagen.archivo.save(nombre, ContentFile(jpg_bytes()))
+        return imagen
 
     def test_legado_static(self):
-        p = self._prod(imagen="productos/viejo.png", imagen_vto="productos/viejo_vto.png")
+        p = self._prod(estatica="productos/viejo.png", imagen_vto="productos/viejo_vto.png")
         self.assertEqual(p.imagen_url, "/static/productos/viejo.png")
         self.assertEqual(p.imagen_vto_url, "/static/productos/viejo_vto.png")
 
     def test_subida_media(self):
         p = self._prod()
-        p.imagen_subida.save("nueva.jpg", ContentFile(jpg_bytes()))
+        self._subir(p, "nueva.jpg")
         p.imagen_vto_subida.save("nueva_vto.png", ContentFile(png_bytes()))
         self.assertTrue(p.imagen_url.startswith("/media/productos/nueva"))
         self.assertTrue(p.imagen_vto_url.startswith("/media/productos/vto/nueva_vto"))
-
-    def test_la_subida_tiene_prioridad_sobre_el_legado(self):
-        p = self._prod(imagen="productos/viejo.png")
-        p.imagen_subida.save("nueva.jpg", ContentFile(jpg_bytes()))
-        self.assertTrue(p.imagen_url.startswith("/media/"))
 
     def test_sin_imagen_devuelve_none(self):
         p = self._prod()
@@ -1010,9 +1008,9 @@ class ResolucionImagenesTest(MediaTestCase):
         return c.get(f"/api/productos/{p.pk}/").json()
 
     def test_api_catalogo_devuelve_ambos_origenes(self):
-        viejo = self._prod(nombre="Viejo", imagen="productos/viejo.png")
+        viejo = self._prod(nombre="Viejo", estatica="productos/viejo.png")
         nuevo = self._prod(nombre="Nuevo", marca="N")
-        nuevo.imagen_subida.save("nuevo.jpg", ContentFile(jpg_bytes()))
+        self._subir(nuevo, "nuevo.jpg")
         self.assertIn("/static/productos/viejo.png", self._api(viejo)["imagen_url"])
         self.assertIn("/media/productos/nuevo", self._api(nuevo)["imagen_url"])
         self.assertTrue(self._api(viejo)["imagen_url"].startswith("http"))
@@ -1023,9 +1021,9 @@ class ResolucionImagenesTest(MediaTestCase):
     def test_detalle_catalogo_muestra_ambos_origenes(self):
         c = Client()
         c.force_login(make_user("det_c@test.com", "cliente"))
-        viejo = self._prod(nombre="Viejo", imagen="productos/viejo.png")
+        viejo = self._prod(nombre="Viejo", estatica="productos/viejo.png")
         nuevo = self._prod(nombre="Nuevo", marca="N")
-        nuevo.imagen_subida.save("nuevo.jpg", ContentFile(jpg_bytes()))
+        self._subir(nuevo, "nuevo.jpg")
         self.assertContains(c.get(reverse("catalogo:detalle", args=[viejo.pk])), "/static/productos/viejo.png")
         self.assertContains(c.get(reverse("catalogo:detalle", args=[nuevo.pk])), "/media/productos/nuevo")
 
@@ -1054,9 +1052,9 @@ class ResolucionImagenesTest(MediaTestCase):
     def test_inventario_muestra_miniatura_de_ambos_origenes_e_icono_si_falta(self):
         c = Client()
         c.force_login(make_user("inv_g@test.com", "gerencia"))
-        self._prod(nombre="Viejo", marca="A", imagen="productos/viejo.png")
+        self._prod(nombre="Viejo", marca="A", estatica="productos/viejo.png")
         n = self._prod(nombre="Nuevo", marca="B")
-        n.imagen_subida.save("nuevo.jpg", ContentFile(jpg_bytes()))
+        self._subir(n, "nuevo.jpg")
         self._prod(nombre="Pelado", marca="C")
         r = c.get(reverse("inventario:lista"))
         self.assertContains(r, "/static/productos/viejo.png")
@@ -1587,7 +1585,7 @@ class SeedInventarioTest(MediaTestCase):
             self.assertIn(p.forma, formas, p)
             self.assertIn(p.material, materiales, p)
             self.assertIsNotNone(p.imagen_url, f"{p} sin imagen")
-            archivo = settings.BASE_DIR / "static" / p.imagen
+            archivo = settings.BASE_DIR / "static" / p.imagenes_galeria[0].imagen
             self.assertTrue(archivo.exists(), f"{p}: falta {archivo}")
             marcas[p.marca] = marcas.get(p.marca, 0) + 1
         # al menos 3 marcas con varios productos (para la demo de selección por marca)
@@ -1654,38 +1652,156 @@ class EdicionConVentaTest(TestCase):
         self.assertEqual(self.producto.stock_actual, 12)
 
 
-# ── Imagen nueva sobre un producto con galería sembrada ─────────────────────
+# ── Varias imágenes de catálogo por producto ────────────────────────────────
 
 
-class GaleriaTrasSubirImagenTest(MediaTestCase):
+def foto(nombre):
+    return subida(nombre, jpg_bytes(), "image/jpeg")
+
+
+class VariasImagenesTest(MediaTestCase):
     def setUp(self):
         self.cat = Categoria.objects.create(nombre="Armazones")
-        self.producto = make_producto(self.cat, marca="Persol")
-        self.producto.imagen = "productos/viejo_1.png"
-        self.producto.save()
-        for orden, ruta in enumerate(["productos/viejo_2.png", "productos/viejo_3.png"], 1):
-            ProductoImagen.objects.create(producto=self.producto, imagen=ruta, orden=orden)
         self.client = Client()
-        self.client.force_login(make_user("gal_g@test.com", "gerencia"))
+        self.client.force_login(make_user("var_g@test.com", "gerencia"))
 
-    def _ficha(self):
-        # {% static %} exige manifiesto fuera de DEBUG: se usa el storage simple.
-        with override_settings(
-            STATICFILES_STORAGE="django.contrib.staticfiles.storage.StaticFilesStorage"
-        ):
-            return self.client.get(reverse("catalogo:detalle", args=[self.producto.pk]))
+    def _crear(self, *nombres, **extra):
+        datos = datos_form(imagenes_nuevas=[foto(n) for n in nombres], **extra)
+        r = self.client.post(reverse("inventario:nuevo"), datos)
+        self.assertEqual(r.status_code, 302)
+        return Producto.objects.get(marca="Marca Nueva")
 
-    def test_sin_imagen_subida_la_ficha_muestra_las_vistas_del_seed(self):
-        self.assertContains(self._ficha(), "viejo_2.png")
+    def _editar(self, producto, **extra):
+        r = self.client.post(reverse("inventario:editar", args=[producto.pk]), datos_form(**extra))
+        self.assertEqual(r.status_code, 302)
+        return Producto.objects.get(pk=producto.pk)
 
-    def test_al_subir_una_imagen_no_se_mezclan_las_viejas(self):
-        archivo = SimpleUploadedFile("nueva.jpg", jpg_bytes(), content_type="image/jpeg")
-        datos = datos_form(marca="Persol", imagen_subida=archivo)
-        self.client.post(reverse("inventario:editar", args=[self.producto.pk]), datos)
-        r = self._ficha()
-        self.assertContains(r, "/media/productos/nueva")
-        for vieja in ("viejo_1.png", "viejo_2.png", "viejo_3.png"):
-            self.assertNotContains(r, vieja)
+    def _nombres(self, producto):
+        """Nombres de archivo en el orden de la galería (sin el sufijo que evita choques)."""
+        return [i.archivo.name.split("/")[-1][0] for i in producto.imagenes_galeria]
+
+    def _principales(self, producto):
+        return producto.imagenes.filter(es_principal=True).count()
+
+    def test_subir_varias_la_primera_queda_principal(self):
+        p = self._crear("a.jpg", "b.jpg", "c.jpg")
+        self.assertEqual(self._nombres(p), ["a", "b", "c"])
+        self.assertEqual(self._principales(p), 1)
+        self.assertEqual(p.imagen_url, p.imagenes_galeria[0].url)
+
+    def test_al_crear_se_puede_elegir_otra_como_principal(self):
+        p = self._crear("a.jpg", "b.jpg", principal="nueva:1")
+        self.assertEqual(self._nombres(p), ["b", "a"])
+
+    def test_cambiar_la_principal_y_agregar_mas(self):
+        p = self._crear("a.jpg", "b.jpg")
+        b = p.imagenes_galeria[1]
+        p = self._editar(p, principal=str(b.pk), imagenes_nuevas=[foto("c.jpg")])
+        self.assertEqual(self._nombres(p), ["b", "a", "c"])
+        self.assertEqual(self._principales(p), 1)
+        self.assertEqual(p.imagen_url, b.url)
+
+    def test_al_quitar_la_principal_pasa_la_siguiente(self):
+        p = self._crear("a.jpg", "b.jpg", "c.jpg")
+        a = p.imagenes_galeria[0]
+        # El formulario manda marcada como principal la misma que se quita
+        p = self._editar(p, principal=str(a.pk), quitar=[str(a.pk)])
+        self.assertEqual(self._nombres(p), ["b", "c"])
+        self.assertEqual(self._principales(p), 1)
+
+    def test_sin_imagenes_se_muestra_la_imagen_por_defecto(self):
+        p = self._crear("a.jpg")
+        p = self._editar(p, quitar=[str(p.imagenes.get().pk)])
+        self.assertIsNone(p.imagen_url)
+        self.assertEqual(p.imagenes_galeria, [])
+        self.assertContains(self.client.get(reverse("inventario:lista")), 'aria-label="Sin imagen"')
+        self.assertContains(
+            self.client.get(reverse("catalogo:detalle", args=[p.pk])), "Sin imagen disponible"
+        )
+
+    def test_la_ficha_muestra_primero_la_principal(self):
+        p = self._crear("a.jpg", "b.jpg", principal="nueva:1")
+        html = self.client.get(reverse("catalogo:detalle", args=[p.pk])).content.decode()
+        principal, otra = (i.url for i in p.imagenes_galeria)
+        self.assertLess(html.index(principal), html.index(otra))
+
+    def test_un_archivo_invalido_no_guarda_ninguna(self):
+        datos = datos_form(
+            imagenes_nuevas=[foto("a.jpg"), subida("b.gif", b"GIF89a" + b"0" * 30, "image/gif")]
+        )
+        r = self.client.post(reverse("inventario:nuevo"), datos)
+        self.assertContains(r, "b.gif: ")
+        self.assertFalse(Producto.objects.filter(marca="Marca Nueva").exists())
+        self.assertFalse(ProductoImagen.objects.exists())
+
+    def test_volver_a_sembrar_no_deshace_los_cambios_de_gerencia(self):
+        producto = make_producto(self.cat)
+        item = {"imagen": "productos/s_1.png", "slug": "s"}
+        seed_demo.Command()._seed_imagenes(producto, item)
+        _, segunda, tercera = producto.imagenes.all()
+        segunda.hacer_principal()
+        tercera.delete()
+
+        seed_demo.Command()._seed_imagenes(producto, item)
+
+        galeria = Producto.objects.get(pk=producto.pk).imagenes_galeria
+        self.assertEqual([i.imagen for i in galeria], ["productos/s_2.png", "productos/s_1.png"])
+
+    def test_no_se_puede_quitar_una_imagen_de_otro_producto(self):
+        ajeno = make_producto(self.cat, marca="Ajena")
+        imagen = ProductoImagen.objects.create(producto=ajeno, imagen="x.png")
+        p = self._crear("a.jpg")
+        r = self.client.post(
+            reverse("inventario:editar", args=[p.pk]), datos_form(quitar=[str(imagen.pk)])
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(ProductoImagen.objects.filter(pk=imagen.pk).exists())
+
+    def test_el_modelo_no_admite_dos_principales(self):
+        producto = make_producto(self.cat)
+        ProductoImagen.objects.create(producto=producto, imagen="a.png")
+        segunda = ProductoImagen(producto=producto, imagen="b.png", es_principal=True)
+        with self.assertRaisesMessage(ValidationError, "ya tiene una imagen principal"):
+            segunda.full_clean()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            segunda.save()
+
+
+class MigracionImagenesTest(TransactionTestCase):
+    antes = [("inventario", "0009_quitar_redondeo_historial")]
+
+    def test_las_imagenes_actuales_pasan_a_la_galeria(self):
+        executor = MigrationExecutor(connection)
+        executor.migrate(self.antes)
+        self.addCleanup(call_command, "migrate", verbosity=0)
+        apps = executor.loader.project_state(self.antes).apps
+        Cat = apps.get_model("inventario", "Categoria")
+        Prod = apps.get_model("inventario", "Producto")
+        Img = apps.get_model("inventario", "ProductoImagen")
+        cat = Cat.objects.create(nombre="Armazones")
+        datos = {"marca": "M", "precio": 1, "categoria": cat}
+        seed = Prod.objects.create(nombre="Seed", imagen="productos/s_1.png", **datos)
+        Img.objects.create(producto=seed, imagen="productos/s_2.png", orden=1)
+        subido = Prod.objects.create(
+            nombre="Subido", imagen="productos/v.png", imagen_subida="productos/nueva.jpg", **datos
+        )
+        pelado = Prod.objects.create(nombre="Pelado", **datos)
+
+        call_command("migrate", verbosity=0)
+
+        def galeria(pk):
+            return [
+                (i.archivo.name or i.imagen, i.es_principal)
+                for i in Producto.objects.get(pk=pk).imagenes_galeria
+            ]
+
+        self.assertEqual(
+            galeria(seed.pk), [("productos/s_1.png", True), ("productos/s_2.png", False)]
+        )
+        self.assertEqual(
+            galeria(subido.pk), [("productos/nueva.jpg", True), ("productos/v.png", False)]
+        )
+        self.assertEqual(galeria(pelado.pk), [])
 
 
 # ── Mensaje de stock negativo ─────────────────────────────────────────────────

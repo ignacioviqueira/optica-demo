@@ -1363,7 +1363,7 @@ class Command(BaseCommand):
 
         Primero desactiva productos que ya no están en la lista (baja lógica),
         luego crea o actualiza cada producto y sus imágenes de galería.
-        Los armazones tienen dos imágenes de galería extra ({slug}_2, {slug}_3)
+        Los armazones tienen tres imágenes (la principal y {slug}_2, {slug}_3)
         para la vista de detalle con selector de ángulo.
         """
         self.stdout.write("  → Categorías y productos...", ending="")
@@ -1406,7 +1406,6 @@ class Command(BaseCommand):
                         "color": item.get("color", ""),
                         "medidas": item.get("medidas", ""),
                         "caracteristicas": item.get("caracteristicas", []),
-                        "imagen": item.get("imagen", ""),
                         "imagen_vto": item.get("imagen_vto", ""),
                         "activo": True,
                     },
@@ -1419,7 +1418,6 @@ class Command(BaseCommand):
                         "descripcion",
                         "material",
                         "forma",
-                        "imagen",
                         "imagen_vto",
                         "color",
                         "medidas",
@@ -1431,20 +1429,7 @@ class Command(BaseCommand):
                     prod.activo = True
                     prod.save(update_fields=[*campos, "activo"])
 
-                # Galería extra: {slug}_2.png y {slug}_3.png para armazones
-                slug = item.get("slug")
-                if slug and nombre_cat == "Armazones":
-                    prod.imagenes.all().delete()
-                    ProductoImagen.objects.create(
-                        producto=prod,
-                        imagen=f"productos/{slug}_2.png",
-                        orden=1,
-                    )
-                    ProductoImagen.objects.create(
-                        producto=prod,
-                        imagen=f"productos/{slug}_3.png",
-                        orden=2,
-                    )
+                self._seed_imagenes(prod, item)
 
                 productos[f"{item['marca']}_{item['nombre']}"] = prod
 
@@ -1452,6 +1437,19 @@ class Command(BaseCommand):
             self.style.SUCCESS(f" {cat_created} cats · {prod_created} productos nuevos")
         )
         return categorias, productos
+
+    def _seed_imagenes(self, prod, item):
+        """
+        Imagen principal del seed y dos vistas más ({slug}_2, {slug}_3). Solo para un
+        producto sin imágenes: volver a sembrar no deshace lo que cambió Gerencia.
+        """
+        if not item.get("imagen") or prod.imagenes.exists():
+            return
+        rutas = [item["imagen"]]
+        if item.get("slug"):
+            rutas += [f"productos/{item['slug']}_{n}.png" for n in (2, 3)]
+        for orden, ruta in enumerate(rutas):
+            ProductoImagen.objects.create(producto=prod, imagen=ruta, orden=orden)
 
     # ── Actividad: pedidos, pruebas virtuales y altas ────────────────────────
 

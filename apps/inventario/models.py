@@ -14,7 +14,7 @@ catálogo del cliente ni el VTO, que sí filtran por categoría.
 
 from django.conf import settings
 from django.core.validators import FileExtensionValidator
-from django.db import models
+from django.db import models, transaction
 from django.templatetags.static import static
 
 
@@ -42,14 +42,12 @@ class Producto(models.Model):
     exclusivamente por el módulo de prueba virtual para superponerlo sobre el
     rostro del cliente (HU-06).
 
-    Imágenes — conviven dos orígenes a propósito:
-      - `imagen` / `imagen_vto` (CharField): ruta relativa a `static/`, usada por
-        el catálogo sembrado originalmente con archivos ya vendorizados.
-      - `imagen_subida` / `imagen_vto_subida` (ImageField): archivo real subido
-        por Gerencia desde el formulario, guardado en `MEDIA_ROOT/productos/`.
-    Ningún template ni serializer debe leer estos cuatro campos directamente:
-    usar siempre las propiedades `imagen_url` / `imagen_vto_url`, que resuelven
-    cuál de los dos orígenes mostrar (archivo subido primero, si existe).
+    Imágenes:
+      - De catálogo: filas de `ProductoImagen`, una de ellas marcada como principal.
+      - Para la prueba virtual (una sola): `imagen_vto` (ruta en `static/`, seed) o
+        `imagen_vto_subida` (archivo cargado por Gerencia en `MEDIA_ROOT`).
+    Los templates y serializers usan `imagen_url`, `imagenes_galeria` e
+    `imagen_vto_url`, que resuelven el origen de cada archivo.
     """
 
     nombre = models.CharField(max_length=200)
@@ -59,12 +57,9 @@ class Producto(models.Model):
     stock_actual = models.PositiveIntegerField(default=0)
     stock_minimo = models.PositiveIntegerField(default=5)
     categoria = models.ForeignKey(Categoria, on_delete=models.PROTECT, related_name="productos")
-    # Legado: ruta relativa a static/ (seed original). Ver imagen_url.
-    imagen = models.CharField(max_length=200, blank=True, default="")
     imagen_vto = models.CharField(max_length=200, blank=True, default="")
     # Carga real desde el formulario de Gerencia — públicas, no son dato sensible
     # (no confundir con la vista protegida de recetas en apps.pedidos).
-    imagen_subida = models.ImageField(upload_to="productos/", blank=True, null=True)
     imagen_vto_subida = models.ImageField(
         upload_to="productos/vto/",
         blank=True,
@@ -93,30 +88,23 @@ class Producto(models.Model):
         return self.stock_actual <= self.stock_minimo
 
     @property
-    def imagen_url(self) -> str | None:
-        """
-        URL para mostrar la imagen principal, sin importar si viene de un archivo
-        subido (media/) o de la ruta vendorizada original (static/). None si el
-        producto no tiene ninguna de las dos — el template debe mostrar un ícono
-        neutro en ese caso, nunca una imagen rota.
-        """
-        if self.imagen_subida:
-            return self.imagen_subida.url
-        if self.imagen:
-            return static(self.imagen)
-        return None
+    def imagenes_galeria(self) -> list:
+        """Imágenes de catálogo: primero la principal y después las demás, en orden."""
+        return sorted(self.imagenes.all(), key=lambda i: not i.es_principal)
 
     @property
-    def imagenes_galeria(self):
+    def imagen_url(self) -> str | None:
         """
-        Vistas secundarias de la ficha. Son las del catálogo sembrado: si se subió una
-        imagen principal nueva dejan de corresponder al producto y no se muestran.
+        URL de la imagen principal. None si el producto no tiene imágenes: el template
+        muestra entonces la imagen por defecto, nunca una imagen rota.
+        En listados conviene `prefetch_related("imagenes")`.
         """
-        return [] if self.imagen_subida else list(self.imagenes.all())
+        galeria = self.imagenes_galeria
+        return galeria[0].url if galeria else None
 
     @property
     def imagen_vto_url(self) -> str | None:
-        """Igual que `imagen_url` pero para el PNG transparente que usa el VTO."""
+        """URL del PNG transparente que usa el VTO."""
         if self.imagen_vto_subida:
             return self.imagen_vto_subida.url
         if self.imagen_vto:
@@ -218,16 +206,60 @@ class DetalleActualizacionPrecio(models.Model):
 
 
 class ProductoImagen(models.Model):
-    """Imágenes de galería extra de un producto (ángulos, detalles)."""
+    """
+    Imagen de catálogo de un producto. Puede ser un archivo cargado por Gerencia
+    (`archivo`, en media/) o una ruta vendorizada del seed (`imagen`, en static/).
+
+    Cada producto con imágenes tiene exactamente una principal: la restricción
+    impide dos, y `save()` / `delete()` se ocupan de que no quede ninguna.
+    """
 
     producto = models.ForeignKey(Producto, on_delete=models.CASCADE, related_name="imagenes")
-    imagen = models.CharField(max_length=200)
+    imagen = models.CharField(max_length=200, blank=True, default="")
+    archivo = models.ImageField(upload_to="productos/", blank=True)
+    es_principal = models.BooleanField("principal", default=False)
     orden = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
-        ordering = ["orden"]
+        ordering = ["orden", "pk"]
         verbose_name = "Imagen de producto"
         verbose_name_plural = "Imágenes de producto"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["producto"],
+                condition=models.Q(es_principal=True),
+                name="una_imagen_principal_por_producto",
+                violation_error_message="El producto ya tiene una imagen principal.",
+            )
+        ]
 
     def __str__(self):
         return f"{self.producto} — imagen {self.orden}"
+
+    @property
+    def url(self) -> str:
+        return self.archivo.url if self.archivo else static(self.imagen)
+
+    def save(self, *args, **kwargs):
+        otras = ProductoImagen.objects.filter(producto_id=self.producto_id).exclude(pk=self.pk)
+        if not otras.filter(es_principal=True).exists():
+            self.es_principal = True
+        super().save(*args, **kwargs)
+
+    @transaction.atomic
+    def delete(self, *args, **kwargs):
+        """Si se quita la principal, pasa a serlo la siguiente."""
+        resultado = super().delete(*args, **kwargs)
+        restantes = ProductoImagen.objects.filter(producto_id=self.producto_id)
+        if not restantes.filter(es_principal=True).exists():
+            siguiente = restantes.first()
+            if siguiente:
+                restantes.filter(pk=siguiente.pk).update(es_principal=True)
+        return resultado
+
+    @transaction.atomic
+    def hacer_principal(self) -> None:
+        # Primero se desmarca la actual: la restricción no admite dos ni por un instante
+        ProductoImagen.objects.filter(producto_id=self.producto_id).update(es_principal=False)
+        ProductoImagen.objects.filter(pk=self.pk).update(es_principal=True)
+        self.es_principal = True

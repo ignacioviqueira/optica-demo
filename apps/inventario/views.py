@@ -92,7 +92,7 @@ def lista(request):
     contador de stock crítico del encabezado siempre se calcula sobre TODO el
     inventario, no sobre lo filtrado/paginado.
     """
-    todos = Producto.objects.all()
+    todos = Producto.objects.prefetch_related("imagenes")
     criticos = sum(1 for p in todos if p.activo and p.stock_critico)
 
     q = request.GET.get("q", "").strip()
@@ -160,6 +160,7 @@ def lista(request):
 
 
 @rol_requerido("gerencia")
+@transaction.atomic
 def nuevo(request):
     form = ProductoForm(request.POST or None, request.FILES or None)
     if request.method == "POST" and form.is_valid():
@@ -256,7 +257,7 @@ def actualizar_precios(request):
     porcentaje_raw = origen.get("porcentaje", "").strip()
 
     productos_qs = _filtrar_productos(
-        Producto.objects.all(), q, marca, forma, material, estado
+        Producto.objects.prefetch_related("imagenes"), q, marca, forma, material, estado
     ).order_by("marca", "nombre")
 
     marcas, formas, materiales = _opciones_filtro()
@@ -312,7 +313,9 @@ def actualizar_precios(request):
         # Bloqueo en orden de pk (como el checkout) antes de leer: un doble clic espera
         # al primero y después ve los precios ya cambiados.
         list(seleccion.select_for_update().order_by("pk"))
-    productos_seleccionados = list(seleccion.order_by("marca", "nombre"))
+    productos_seleccionados = list(
+        seleccion.prefetch_related("imagenes").order_by("marca", "nombre")
+    )
     ids_encontrados = {p.pk for p in productos_seleccionados}
     ids_faltantes = seleccionados_ids - ids_encontrados
     if ids_faltantes:

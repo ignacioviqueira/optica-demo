@@ -60,6 +60,7 @@ def index(request):
     armazones = (
         Producto.objects.filter(activo=True, categoria__nombre="Armazones")
         .select_related("categoria")
+        .prefetch_related("imagenes")
         .order_by("marca", "nombre")
     )
     # Sin imagen para superponer no hay nada que probar

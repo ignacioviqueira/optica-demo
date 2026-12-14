@@ -184,27 +184,41 @@
         <div class="card-body p-4">
           <div class="row g-4">
 
-            <!-- Imagen del catálogo -->
+            <!-- Imágenes del catálogo -->
             <div class="col-md-6">
-              <label class="form-label fw-semibold mb-1" for="{{ form.imagen_subida.id_for_label }}">
-                Imagen del catálogo
+              <label class="form-label fw-semibold mb-1" for="{{ form.imagenes_nuevas.id_for_label }}">
+                Imágenes del catálogo
               </label>
-              <div class="border rounded-2 bg-white p-2 mb-2 d-flex align-items-center
-                          justify-content-center" style="height:140px;">
-                <img id="preview-imagen" alt="Vista previa"
-                     src="{% if producto.imagen_url %}{{ producto.imagen_url }}{% endif %}"
-                     style="max-width:100%;max-height:124px;object-fit:contain;
-                            {% if not producto.imagen_url %}display:none;{% endif %}">
-                <span id="preview-imagen-vacio" class="text-muted small"
-                      {% if producto.imagen_url %}style="display:none;"{% endif %}>
-                  Sin imagen todavía
-                </span>
+              <div class="d-flex flex-wrap gap-2 mb-2" id="miniaturas">
+                {% for m in form.miniaturas %}
+                  <div class="border rounded-2 bg-white p-2 miniatura" style="width:132px;">
+                    <img src="{{ m.imagen.url }}" alt="Imagen {{ forloop.counter }}"
+                         style="width:100%;height:72px;object-fit:contain;">
+                    <label class="form-check small mb-0 mt-1">
+                      <input type="radio" class="form-check-input" name="principal"
+                             value="{{ m.imagen.pk }}" {% if m.principal %}checked{% endif %}>
+                      <span class="form-check-label">Principal</span>
+                    </label>
+                    <label class="form-check small mb-0">
+                      <input type="checkbox" class="form-check-input" name="quitar"
+                             value="{{ m.imagen.pk }}" {% if m.quitar %}checked{% endif %}>
+                      <span class="form-check-label text-danger">Quitar</span>
+                    </label>
+                  </div>
+                {% empty %}
+                  <span class="text-muted small" id="sin-imagenes">Sin imágenes todavía</span>
+                {% endfor %}
               </div>
-              {{ form.imagen_subida }}
-              <div class="form-text">JPG, PNG o WebP. Máximo 5 MB.</div>
-              {% if form.imagen_subida.errors %}
-                <div class="text-danger small mt-1">{{ form.imagen_subida.errors.0 }}</div>
-              {% endif %}
+              <div class="d-flex flex-wrap gap-2 mb-2" id="miniaturas-nuevas"></div>
+              {{ form.imagenes_nuevas }}
+              <div class="form-text">
+                Podés elegir varias a la vez. JPG, PNG o WebP, hasta 5 MB cada una. La
+                principal es la que se ve en el catálogo; las marcadas para quitar se
+                eliminan al guardar.
+              </div>
+              {% for error in form.imagenes_nuevas.errors %}
+                <div class="text-danger small mt-1">{{ error }}</div>
+              {% endfor %}
             </div>
 
             <!-- Imagen VTO -->
@@ -280,7 +294,40 @@ function vincularPreview(inputId, imgId, vacioId) {
     vacio.style.display = 'none';
   });
 }
-vincularPreview('{{ form.imagen_subida.id_for_label }}', 'preview-imagen', 'preview-imagen-vacio');
 vincularPreview('{{ form.imagen_vto_subida.id_for_label }}', 'preview-vto', 'preview-vto-vacio');
+
+// Miniaturas de los archivos elegidos, con la opción de marcar uno como principal.
+var principalInicial = document.querySelector('#miniaturas input[name=principal]:checked');
+document.getElementById('{{ form.imagenes_nuevas.id_for_label }}').addEventListener('change', function () {
+  var cont = document.getElementById('miniaturas-nuevas');
+  var hayGuardadas = document.querySelector('#miniaturas .miniatura') !== null;
+  var vacio = document.getElementById('sin-imagenes');
+  cont.textContent = '';
+  if (vacio) vacio.style.display = this.files.length ? 'none' : '';
+  Array.from(this.files).forEach(function (archivo, i) {
+    var caja = document.createElement('div');
+    caja.className = 'border border-primary rounded-2 bg-white p-2';
+    caja.style.width = '132px';
+    var img = document.createElement('img');
+    img.src = URL.createObjectURL(archivo);
+    img.alt = archivo.name;
+    img.style.cssText = 'width:100%;height:72px;object-fit:contain;';
+    var etiqueta = document.createElement('label');
+    etiqueta.className = 'form-check small mb-0 mt-1';
+    var radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.className = 'form-check-input';
+    radio.name = 'principal';
+    radio.value = 'nueva:' + i;
+    radio.checked = !hayGuardadas && i === 0;
+    etiqueta.append(radio, ' Principal');
+    caja.append(img, etiqueta);
+    cont.append(caja);
+  });
+  // Si la marcada era una de la selección anterior, vuelve a la que había
+  if (principalInicial && !document.querySelector('input[name=principal]:checked')) {
+    principalInicial.checked = true;
+  }
+});
 </script>
 {% endblock %}

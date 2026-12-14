@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static inventario_extras %}
+{% load inventario_extras %}
 
 {% block title %}{{ producto.marca }} {{ producto.nombre }} — Óptica Demo{% endblock %}
 
@@ -163,35 +163,28 @@
   <!-- ── Galería ──────────────────────────────────────────────────────── -->
   <div class="col-12 col-md-5">
 
-    {% if producto.imagen_url %}
+    {% with galeria=producto.imagenes_galeria %}
+    {% if galeria %}
 
     <div class="pd-gallery-stage">
       <img id="img-principal"
-           src="{{ producto.imagen_url }}"
+           src="{{ galeria.0.url }}"
            alt="{{ producto.marca }} {{ producto.nombre }}"
            onclick="window.open(this.src)">
     </div>
 
-    {% with extras=producto.imagenes_galeria %}
-    {% if extras %}
+    {% if galeria|length > 1 %}
     <div class="pd-thumb-strip">
-      <button type="button" class="thumb-btn thumb-active"
-              onclick="cambiarImg('{{ producto.imagen_url }}', this)"
-              aria-label="Imagen principal">
-        <img src="{{ producto.imagen_url }}" alt="" loading="lazy">
-      </button>
-      {% for extra in extras %}
-      <button type="button" class="thumb-btn"
-              onclick="cambiarImg('{% static extra.imagen %}', this)"
-              aria-label="Vista {{ forloop.counter|add:1 }}">
-        <img src="{% static extra.imagen %}"
-             alt="{{ producto.nombre }} vista {{ forloop.counter|add:1 }}"
+      {% for img in galeria %}
+      <button type="button" class="thumb-btn{% if forloop.first %} thumb-active{% endif %}"
+              onclick="cambiarImg('{{ img.url }}', this)"
+              aria-label="{% if forloop.first %}Imagen principal{% else %}Vista {{ forloop.counter }}{% endif %}">
+        <img src="{{ img.url }}" alt="{{ producto.nombre }} vista {{ forloop.counter }}"
              loading="lazy">
       </button>
       {% endfor %}
     </div>
     {% endif %}
-    {% endwith %}
 
     {% else %}
     <div class="pd-gallery-stage">
@@ -201,6 +194,7 @@
       </div>
     </div>
     {% endif %}
+    {% endwith %}
 
   </div>
 
