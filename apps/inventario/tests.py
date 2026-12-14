@@ -1730,7 +1730,21 @@ class VariasImagenesTest(MediaTestCase):
             imagenes_nuevas=[foto("a.jpg"), subida("b.gif", b"GIF89a" + b"0" * 30, "image/gif")]
         )
         r = self.client.post(reverse("inventario:nuevo"), datos)
-        self.assertContains(r, "b.gif: ")
+        self.assertContains(r, "«b.gif» no es una imagen válida.")
+        self.assertFalse(Producto.objects.filter(marca="Marca Nueva").exists())
+        self.assertFalse(ProductoImagen.objects.exists())
+
+    def test_un_archivo_que_no_es_imagen_se_avisa_en_voseo_y_con_su_nombre(self):
+        falso = lambda nombre: subida(nombre, b"esto no es una imagen", "image/jpeg")
+        for campo, archivo, formatos in (
+            ("imagenes_nuevas", [foto("a.jpg"), falso("notas.jpg")], "JPG, PNG o WebP"),
+            ("imagen_vto_subida", falso("vto.png"), "PNG"),
+        ):
+            with self.subTest(campo=campo):
+                r = self.client.post(reverse("inventario:nuevo"), datos_form(**{campo: archivo}))
+                nombre = "notas.jpg" if campo == "imagenes_nuevas" else "vto.png"
+                self.assertContains(r, f"«{nombre}» no es una imagen válida. Usá {formatos}.")
+                self.assertNotContains(r, "Adjunte")
         self.assertFalse(Producto.objects.filter(marca="Marca Nueva").exists())
         self.assertFalse(ProductoImagen.objects.exists())
 

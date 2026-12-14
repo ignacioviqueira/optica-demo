@@ -174,6 +174,15 @@ class OrdenDeTrabajoTest(Base):
             self.assertIn(texto, r.content)
         self.assertNotIn(b"10,000", r.content)
 
+    def test_titulo_del_documento_y_receta_con_coma_decimal(self):
+        pedido = self.pedido(tipo_lente="con_receta", receta=self.receta())
+        r = self._pdf(pedido)
+        self.assertIn(f"(Orden de trabajo #{pedido.pk:05d})".encode(), r.content)
+        for texto in (b"-2,00 D", b"-0,50 D", b"64,00 mm"):
+            self.assertIn(texto, r.content)
+        self.assertNotIn(b"-2.00 D", r.content)
+        self.assertNotIn(b"64.00 mm", r.content)
+
     def test_con_receta_completa_se_genera_aunque_haya_valores_en_cero(self):
         r = self._pdf(self.pedido(tipo_lente="con_receta", receta=self.receta()))
         self.assertEqual(r.status_code, 200)

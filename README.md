@@ -406,7 +406,7 @@ docker compose run --rm web python manage.py test
 ```
 
 ```
-Ran 548 tests — OK (0 failures, 0 errors; ~6 min)
+Ran 550 tests — OK (0 failures, 0 errors; ~6 min)
 ```
 
 | Módulo | Qué se prueba |

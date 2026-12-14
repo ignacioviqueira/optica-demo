@@ -51,8 +51,29 @@ class VariosArchivosInput(forms.FileInput):
     allow_multiple_selected = True
 
 
-class VariasImagenesField(forms.ImageField):
-    """ImageField que acepta varios archivos y valida cada uno."""
+class ImagenField(forms.ImageField):
+    """ImageField que avisa en voseo, y con el nombre, cuando el archivo no es una imagen."""
+
+    formatos = "JPG, PNG o WebP"
+
+    def clean(self, data, initial=None):
+        try:
+            return super().clean(data, initial)
+        except ValidationError as error:
+            if {e.code for e in error.error_list} & {"invalid_image", "invalid_extension"}:
+                raise ValidationError(
+                    f"«{data.name}» no es una imagen válida. Usá {self.formatos}.",
+                    code="invalid_image",
+                ) from error
+            raise
+
+
+class ImagenVtoField(ImagenField):
+    formatos = "PNG"
+
+
+class VariasImagenesField(ImagenField):
+    """Acepta varios archivos y valida cada uno."""
 
     widget = VariosArchivosInput
 
@@ -64,6 +85,8 @@ class VariasImagenesField(forms.ImageField):
             try:
                 limpios.append(limpiar(archivo))
             except ValidationError as error:
+                if error.code == "invalid_image":  # el aviso ya nombra el archivo
+                    raise
                 raise ValidationError(f"{archivo.name}: {error.messages[0]}") from error
         return limpios
 
@@ -107,6 +130,7 @@ class ProductoForm(forms.ModelForm):
             "imagen_vto_subida",
             "activo",
         ]
+        field_classes = {"imagen_vto_subida": ImagenVtoField}
         widgets = {
             "nombre": forms.TextInput(attrs={"class": _INPUT}),
             "marca": forms.TextInput(

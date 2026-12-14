@@ -44,6 +44,11 @@ def _qr_image(data: str, size: int = 110) -> Image:
     return Image(buf, width=size, height=size)
 
 
+def _con_coma(valor, formato: str = "") -> str:
+    """Decimal con coma, como lo muestra el resto del sistema."""
+    return format(valor, formato).replace(".", ",")
+
+
 def generar_orden_trabajo(
     pedido, pedido_url: str, receta_imagen_url: str | None = None
 ) -> bytes:
@@ -73,6 +78,7 @@ def generar_orden_trabajo(
         rightMargin=2 * cm,
         topMargin=1.5 * cm,
         bottomMargin=1.5 * cm,
+        title=f"Orden de trabajo #{pedido.pk:05d}",
     )
 
     styles = getSampleStyleSheet()
@@ -223,8 +229,8 @@ def generar_orden_trabajo(
             rx_header,
             [
                 Paragraph("<b>OD</b>", body),
-                Paragraph(f"{receta.esfera_od:+.2f} D", body),
-                Paragraph(f"{receta.cilindro_od:+.2f} D", body),
+                Paragraph(f"{_con_coma(receta.esfera_od, '+.2f')} D", body),
+                Paragraph(f"{_con_coma(receta.cilindro_od, '+.2f')} D", body),
                 Paragraph(f"{receta.eje_od}°", body),
             ],
         ]
@@ -232,15 +238,15 @@ def generar_orden_trabajo(
             rx_data.append(
                 [
                     Paragraph("<b>OI</b>", body),
-                    Paragraph(f"{receta.esfera_oi:+.2f} D", body),
-                    Paragraph(f"{receta.cilindro_oi:+.2f} D", body),
+                    Paragraph(f"{_con_coma(receta.esfera_oi, '+.2f')} D", body),
+                    Paragraph(f"{_con_coma(receta.cilindro_oi, '+.2f')} D", body),
                     Paragraph(f"{receta.eje_oi}°", body),
                 ]
             )
         rx_data.append(
             [
                 Paragraph("DNP", body),
-                Paragraph(f"{receta.dnp} mm", body),
+                Paragraph(f"{_con_coma(receta.dnp)} mm", body),
                 Paragraph("Fecha emis.", body),
                 Paragraph(receta.fecha_emision.strftime("%d/%m/%Y"), body),
             ]
