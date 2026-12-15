@@ -271,13 +271,14 @@
   <div class="table-responsive">
     <table class="table table-sm align-middle mb-0">
       <thead class="table-light">
-        <tr><th>Fecha</th><th>Quién</th><th>Alcance</th><th>Ajuste</th><th class="text-end">Productos</th><th></th></tr>
+        <tr><th>Fecha</th><th>Quién</th><th>Tipo</th><th>Alcance</th><th>Ajuste</th><th class="text-end">Productos</th><th></th></tr>
       </thead>
       <tbody>
         {% for h in historial %}
         <tr>
           <td class="small text-nowrap">{{ h.fecha|date:"d/m/Y H:i" }}</td>
           <td class="small">{{ h.usuario.get_full_name|default:h.usuario.email|default:"—" }}</td>
+          <td class="small">{{ h.get_origen_display }}</td>
           <td class="small">{{ h.alcance_descripcion }}</td>
           <td class="small">
             {% if h.tipo_ajuste == "aumento" %}<span class="text-success">+{{ h.porcentaje }}%</span>

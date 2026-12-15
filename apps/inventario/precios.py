@@ -13,6 +13,13 @@ def redondear_centena(valor: Decimal) -> Decimal:
     return (valor / _CENTENA).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * _CENTENA
 
 
+def porcentaje_de_cambio(anterior: Decimal, nuevo: Decimal) -> Decimal:
+    """Porcentaje (sin signo, 2 decimales) en que `nuevo` difiere de `anterior`."""
+    if anterior <= 0:
+        return Decimal("0.00")
+    return abs((nuevo - anterior) / anterior * 100).quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+
 def calcular_nuevo_precio(precio: Decimal, tipo_ajuste: str, porcentaje: Decimal) -> Decimal:
     """
     Aplica un aumento o descuento porcentual y redondea SIEMPRE a la centena.

@@ -141,8 +141,9 @@ class Producto(models.Model):
 
 class ActualizacionPrecioMasiva(models.Model):
     """
-    Historial de actualizaciones masivas de precio (HU-02): quién, cuándo, sobre qué
-    selección de armazones y con qué porcentaje. Es solo auditoría — no participa
+    Historial de cambios de precio (HU-02): quién, cuándo, sobre qué armazones y con
+    qué porcentaje. Los hay masivos (pantalla de actualización) e individuales (un
+    cambio de precio al editar un producto). Es solo auditoría — no participa
     en el cálculo de ningún precio vigente. El detalle de qué productos cambiaron
     (y su precio anterior/nuevo) vive en `DetalleActualizacionPrecio`.
     """
@@ -151,6 +152,9 @@ class ActualizacionPrecioMasiva(models.Model):
         AUMENTO = "aumento", "Aumento"
         DESCUENTO = "descuento", "Descuento"
 
+    class Origen(models.TextChoices):
+        MASIVA = "masiva", "Masiva"
+        INDIVIDUAL = "individual", "Individual"
 
     usuario = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -161,7 +165,9 @@ class ActualizacionPrecioMasiva(models.Model):
     fecha = models.DateTimeField(auto_now_add=True)
     alcance_descripcion = models.CharField(max_length=255)
     tipo_ajuste = models.CharField(max_length=10, choices=TipoAjuste.choices)
-    porcentaje = models.DecimalField(max_digits=5, decimal_places=2)
+    origen = models.CharField(max_length=10, choices=Origen.choices, default=Origen.MASIVA)
+    # Holgado: un cambio individual puede pasar de $100 a $100.000 (99.900 %)
+    porcentaje = models.DecimalField(max_digits=15, decimal_places=2)
     cantidad_productos = models.PositiveIntegerField()
 
     class Meta:

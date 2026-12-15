@@ -1652,6 +1652,101 @@ class EdicionConVentaTest(TestCase):
         self.assertEqual(self.producto.stock_actual, 12)
 
 
+# ── Historial: cambio de precio al editar un producto ───────────────────────
+
+
+class HistorialEdicionIndividualTest(TestCase):
+    def setUp(self):
+        self.cat = Categoria.objects.create(nombre="Armazones")
+        self.gerencia = make_user("hist_g@test.com", "gerencia")
+        self.client = Client()
+        self.client.force_login(self.gerencia)
+        # Mismo nombre y marca que datos_form: la edición no los cambia
+        self.p = make_producto(self.cat, nombre="Armazón Nuevo", marca="Marca Nueva", precio="20000")
+
+    def _editar(self, **extra):
+        return self.client.post(
+            reverse("inventario:editar", args=[self.p.pk]), datos_form(**extra)
+        )
+
+    def _precio(self):
+        return Producto.objects.get(pk=self.p.pk).precio
+
+    def test_un_aumento_queda_en_el_historial(self):
+        r = self._editar(precio="22500")
+        self.assertEqual(r.status_code, 302)
+        h = ActualizacionPrecioMasiva.objects.get()
+        self.assertEqual(h.usuario, self.gerencia)
+        self.assertEqual(h.origen, "individual")
+        self.assertEqual(h.alcance_descripcion, "Edición individual: Marca Nueva Armazón Nuevo")
+        self.assertEqual((h.tipo_ajuste, h.porcentaje, h.cantidad_productos), ("aumento", Decimal("12.50"), 1))
+        d = h.detalles.get()
+        self.assertEqual((d.producto, d.precio_anterior, d.precio_nuevo), (self.p, Decimal("20000"), Decimal("22500")))
+
+    def test_un_descuento_queda_en_el_historial(self):
+        self._editar(precio="15000")
+        h = ActualizacionPrecioMasiva.objects.get()
+        self.assertEqual((h.tipo_ajuste, h.porcentaje), ("descuento", Decimal("25.00")))
+
+    def test_se_guarda_el_precio_cargado_sin_redondear_a_la_centena(self):
+        self._editar(precio="22333.33")
+        self.assertEqual(self._precio(), Decimal("22333.33"))
+        d = DetalleActualizacionPrecio.objects.get()
+        self.assertEqual(d.precio_nuevo, Decimal("22333.33"))
+        self.assertEqual(d.actualizacion.porcentaje, Decimal("11.67"))
+
+    def test_un_salto_enorme_no_desborda_el_porcentaje(self):
+        Producto.objects.filter(pk=self.p.pk).update(precio=Decimal("100"))
+        self._editar(precio="100000")
+        self.assertEqual(ActualizacionPrecioMasiva.objects.get().porcentaje, Decimal("99900.00"))
+
+    def test_editar_sin_cambiar_el_precio_no_registra_nada(self):
+        r = self._editar(precio="20000", descripcion="Otra descripción", stock_actual="4")
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(Producto.objects.get(pk=self.p.pk).stock_actual, 4)
+        self.assertFalse(ActualizacionPrecioMasiva.objects.exists())
+
+    def test_un_precio_cambiado_por_otro_lado_mientras_se_editaba_no_se_registra(self):
+        # El formulario se abrió con $20.000; una actualización masiva lo dejó en $22.000
+        Producto.objects.filter(pk=self.p.pk).update(precio=Decimal("22000"))
+        self._editar(precio="20000", precio_inicial="20000.00", descripcion="Otra")
+        self.assertEqual(self._precio(), Decimal("22000"))
+        self.assertFalse(ActualizacionPrecioMasiva.objects.exists())
+
+    def test_crear_un_producto_no_es_un_cambio_de_precio(self):
+        r = self.client.post(
+            reverse("inventario:nuevo"), datos_form(nombre="Otro", marca="Otra Marca", precio="9000")
+        )
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(Producto.objects.filter(nombre="Otro").exists())
+        self.assertFalse(ActualizacionPrecioMasiva.objects.exists())
+
+    def test_si_falla_el_registro_no_se_guarda_la_edicion(self):
+        with patch(
+            "apps.inventario.views.DetalleActualizacionPrecio.objects.create",
+            side_effect=RuntimeError("falla simulada"),
+        ):
+            with self.assertRaises(RuntimeError):
+                self._editar(precio="22500", descripcion="Nueva")
+        self.assertEqual(self._precio(), Decimal("20000"))
+        self.assertEqual(Producto.objects.get(pk=self.p.pk).descripcion, "")
+        self.assertFalse(ActualizacionPrecioMasiva.objects.exists())
+
+    def test_la_lista_y_el_detalle_distinguen_masiva_de_individual(self):
+        ActualizacionPrecioMasiva.objects.create(
+            usuario=self.gerencia, alcance_descripcion="Selección manual: 2 armazones",
+            tipo_ajuste="aumento", porcentaje=Decimal("5"), cantidad_productos=2,
+        )
+        self.assertEqual(ActualizacionPrecioMasiva.objects.get().origen, "masiva")
+        self._editar(precio="22500")
+        lista = self.client.get(reverse("inventario:actualizar_precios"))
+        self.assertContains(lista, '<td class="small">Masiva</td>', html=True)
+        self.assertContains(lista, '<td class="small">Individual</td>', html=True)
+        for h, tipo in zip(ActualizacionPrecioMasiva.objects.order_by("pk"), ("Masiva", "Individual")):
+            r = self.client.get(reverse("inventario:historial_detalle", args=[h.pk]))
+            self.assertContains(r, f"<div>{tipo}</div>", html=True)
+
+
 # ── Varias imágenes de catálogo por producto ────────────────────────────────
 
 

@@ -12,7 +12,7 @@ from apps.cuentas.decorators import rol_requerido
 
 from .forms import ProductoForm
 from .models import ActualizacionPrecioMasiva, DetalleActualizacionPrecio, Producto
-from .precios import calcular_nuevo_precio
+from .precios import calcular_nuevo_precio, porcentaje_de_cambio
 
 # Columnas ordenables del listado (HU-02) → campo real de la DB.
 ORDEN_CAMPOS = {"nombre": "nombre", "marca": "marca", "precio": "precio", "stock": "stock_actual"}
@@ -170,6 +170,30 @@ def nuevo(request):
     return render(request, "inventario/form.html", {"form": form, "titulo": "Nuevo producto"})
 
 
+def _registrar_cambio_de_precio(usuario, producto, precio_anterior):
+    """Deja en el historial el cambio de precio hecho al editar (si lo hubo)."""
+    precio_nuevo = producto.precio
+    if precio_nuevo == precio_anterior:
+        return
+    aumento = precio_nuevo > precio_anterior
+    historial = ActualizacionPrecioMasiva.objects.create(
+        usuario=usuario,
+        origen=ActualizacionPrecioMasiva.Origen.INDIVIDUAL,
+        alcance_descripcion=f"Edición individual: {producto.marca} {producto.nombre}"[:255],
+        tipo_ajuste="aumento" if aumento else "descuento",
+        porcentaje=porcentaje_de_cambio(precio_anterior, precio_nuevo),
+        cantidad_productos=1,
+    )
+    DetalleActualizacionPrecio.objects.create(
+        actualizacion=historial,
+        producto=producto,
+        producto_nombre=producto.nombre,
+        producto_marca=producto.marca,
+        precio_anterior=precio_anterior,
+        precio_nuevo=precio_nuevo,
+    )
+
+
 @rol_requerido("gerencia")
 @transaction.atomic
 def editar(request, pk):
@@ -178,9 +202,11 @@ def editar(request, pk):
         # La fila queda bloqueada hasta guardar: ninguna venta se cuela en el medio.
         productos = productos.select_for_update()
     producto = get_object_or_404(productos, pk=pk)
+    precio_anterior = producto.precio  # antes de que el formulario modifique la instancia
     form = ProductoForm(request.POST or None, request.FILES or None, instance=producto)
     if request.method == "POST" and form.is_valid():
         form.save()
+        _registrar_cambio_de_precio(request.user, producto, precio_anterior)
         messages.success(request, f"«{producto}» actualizado correctamente.")
         return redirect("inventario:lista")
     return render(
