@@ -20,7 +20,7 @@ from django.utils import timezone
 
 from apps.inventario.management.commands import seed_demo
 from apps.inventario.models import Producto
-from apps.pedidos.models import DetallePedido, Pedido
+from apps.pedidos.models import DetallePedido, Pedido, Receta
 from apps.vto.models import EventoVTO
 
 User = get_user_model()
@@ -113,15 +113,16 @@ class InvariantesDelDashboard:
     def test_situacion_para_la_demo(self):
         pendientes = Pedido.objects.filter(estado=E.PENDIENTE_VALIDACION)
         self.assertEqual(sum(p.demorado for p in pendientes), 2)
-        plan_b = pendientes.get(usuario__email="cliente@optica.demo")
-        self.assertEqual(plan_b.tipos_lente, ["con_receta"])
-        self.assertFalse(plan_b.sena_pagada)
-        self.assertTrue(plan_b.receta_imagen)
-        self.assertEqual(plan_b.datos_receta_faltantes, [])
         for estado in (E.EN_PROCESO, E.LISTO_RETIRAR):
             self.assertTrue(Pedido.objects.filter(estado=estado).exists(), estado)
         criticos = Producto.objects.filter(activo=True, stock_actual__lte=F("stock_minimo"))
         self.assertEqual(criticos.count(), 3)
+
+    def test_el_cliente_de_demo_no_tiene_pedidos(self):
+        ana = User.objects.get(email="cliente@optica.demo")
+        self.assertEqual(ana.get_full_name(), "Ana Rodríguez")
+        self.assertFalse(Pedido.objects.filter(usuario=ana).exists())
+        self.assertFalse(Receta.objects.filter(usuario=ana).exists())
 
 
 class SeedCoherenteTest(InvariantesDelDashboard, DatosSembrados):
@@ -206,13 +207,6 @@ class SeedCoherenteTest(InvariantesDelDashboard, DatosSembrados):
                 self.assertGreaterEqual(p.receta.fecha_emision, anterior[p.usuario_id], p.pk)
             anterior[p.usuario_id] = p.receta.fecha_emision
         self.assertGreater(repetidos, 5)
-
-    def test_la_receta_del_pedido_de_demo_es_de_hace_dos_meses(self):
-        plan_b = Pedido.objects.get(
-            usuario__email="cliente@optica.demo", estado=E.PENDIENTE_VALIDACION
-        )
-        hoy = timezone.localdate()
-        self.assertEqual((hoy - plan_b.receta.fecha_emision).days, 61)
 
     def test_sena_el_mismo_dia_o_hasta_2_despues_y_antes_de_la_entrega(self):
         for p in Pedido.objects.all():

@@ -51,9 +51,8 @@ inventario y precios → dashboard.
    | Ventas | `ventas@optica.demo` | `Ventas@123` |
    | Gerencia | `gerencia@optica.demo` | `Gerencia@123` |
 
-6. **Plan B** (si falla la creación del pedido en vivo): el seed deja un pedido "Con receta"
-   **Pendiente de Validación**, con imagen, consentimiento y sin seña, a nombre de
-   `cliente@optica.demo`. Saltá al tramo 6 y buscalo por ese email.
+6. `cliente@optica.demo` (Ana Rodríguez) arranca **sin pedidos**: el pedido que se valida en el
+   tramo 6 es el que ella crea en vivo en el tramo 5.
 
 ---
 

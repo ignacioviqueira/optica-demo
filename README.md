@@ -282,10 +282,8 @@ Al levantar, el seed corre solo si la base está vacía. El comando es **idempot
 algún armazón "Con receta" quedan con `consentimiento_receta_en` cargado (misma fecha que el
 pedido) para que el seed sea coherente con la regla real del checkout, y los pedidos ya
 Entregados/Rechazados quedan con `finalizado_en` seteado — así `purgar_recetas` tiene datos
-reales sobre los que actuar en la demo. Además, siempre queda un pedido "Con receta"
-**Pendiente de Validación** dedicado (datos OD/OI + imagen + consentimiento, sin seña
-pagada) a nombre de `cliente@optica.demo`, para mostrar la validación administrativa sin
-depender de crear el pedido en vivo.
+reales sobre los que actuar en la demo. El cliente de demo (`cliente@optica.demo`, Ana
+Rodríguez) no tiene pedidos: el que se valida en la demo es el que crea en vivo.
 
 ---
 
@@ -294,7 +292,7 @@ depender de crear el pedido en vivo.
 [docs/GUION_DEMO.md](docs/GUION_DEMO.md) tiene el paso a paso con tiempos (9 minutos) del
 recorrido: cliente → catálogo → detalle → prueba virtual → pedido "Con receta" → validación
 de Ventas → mail en MailHog → orden de trabajo PDF → entrega → inventario y precios →
-dashboard. Incluye qué clickear y decir, las credenciales y un "plan B".
+dashboard. Incluye qué clickear y decir, las credenciales.
 
 [docs/demo/](docs/demo/) tiene los archivos auxiliares para subir a mano durante el
 recorrido:

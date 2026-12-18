@@ -7,7 +7,8 @@ correr múltiples veces sin duplicar registros; las entidades que ya existen se
 omiten (get_or_create) o se borran y recrean (pedidos y eventos VTO).
 
 Qué genera:
-  - 3 usuarios principales (gerencia, ventas, cliente) con contraseñas conocidas.
+  - 3 usuarios principales (gerencia, ventas, cliente) con contraseñas conocidas. El
+    cliente de demo (cliente@optica.demo, Ana Rodríguez) NO tiene pedidos: los crea en vivo.
   - Unos 175 clientes con fecha de alta repartida en el último año: una parte compra
     y el resto solo usa el probador.
   - 30+ armazones de marcas reales con imágenes y datos de VTO.
@@ -947,7 +948,7 @@ def _lleva_receta(plan):
     return any(tipo == Pedido.TipoLente.CON_RECETA for _, _, tipo in plan["items"])
 
 
-def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
+def _planear_pedidos(rng, compradores, armazones, ahora):
     """
     120 pedidos históricos (60 % en los últimos 6 meses, hasta 3 por día, sin
     domingos, 85 % entregados) más los recientes que necesita la demo: estados
@@ -986,7 +987,7 @@ def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
         lista.append(lista.pop(0))
         return lista[-1]
 
-    def pedido(cliente, fecha, estado, con_receta, demo=False, mixto=False):
+    def pedido(cliente, fecha, estado, con_receta, mixto=False):
         motivo = ""
         if estado == Pedido.Estado.RECHAZADO:
             motivo = siguiente(motivos_con if con_receta else motivos_sin)
@@ -1003,7 +1004,6 @@ def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
             "imagen": "ilegible" if motivo == MOTIVO_ILEGIBLE else None,
             "sena": None,
             "fin": None,
-            "demo": demo,
         }
         fabricado = estado not in (Pedido.Estado.PENDIENTE_VALIDACION, Pedido.Estado.RECHAZADO)
         if con_receta and fabricado:
@@ -1037,7 +1037,8 @@ def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
     # ── Recientes ──
     E = Pedido.Estado
     recientes = [
-        (E.PENDIENTE_VALIDACION, 3, False),  # demorado (el otro es el de demo)
+        (E.PENDIENTE_VALIDACION, 3, False),  # demorado
+        (E.PENDIENTE_VALIDACION, 2, False),  # demorado (compensa al cliente de demo, sin pedidos)
         (E.EN_PROCESO, 1, False),
         (E.EN_PROCESO, 5, True),
         (E.EN_PROCESO, 6, False),
@@ -1065,24 +1066,6 @@ def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
             fecha = _hoy_a_las(rng, ahora)
         pedidos.append(pedido(rng.choice(compradores), fecha, E.EN_PROCESO, con_receta))
 
-    # ── Cliente de demo ──
-    pedidos.append(pedido(cliente_demo, hace(18), E.ENTREGADO, False))
-    # "Plan B" del guion: pendiente, con receta e imagen, sin seña
-    fecha_demo = _momento(hoy - datetime.timedelta(days=2), 11, 15)
-    graduaciones[cliente_demo.pk] = {
-        "esfera_od": Decimal("-2.50"),
-        "cilindro_od": Decimal("-0.75"),
-        "eje_od": 170,
-        "esfera_oi": Decimal("-2.25"),
-        "cilindro_oi": Decimal("-0.50"),
-        "eje_oi": 175,
-        "dnp": Decimal("64.00"),
-    }
-    plan_b = pedido(cliente_demo, fecha_demo, E.PENDIENTE_VALIDACION, True, demo=True)
-    plan_b["imagen"] = "legible"
-    plan_b["items"] = plan_b["items"][:1]  # el guion lo muestra con un solo armazón
-    pedidos.append(plan_b)
-
     # Las recetas se cargan en orden cronológico: las fechas de emisión de un
     # mismo cliente siguen el orden de sus pedidos
     ultima_emision = {}
@@ -1101,8 +1084,6 @@ def _planear_pedidos(rng, compradores, cliente_demo, armazones, ahora):
             ultima_emision.get(cliente),
         )
         ultima_emision[cliente] = plan["receta"]["fecha_emision"]
-    # La del pedido de demo coincide con docs/demo/receta-ejemplo.jpg: dos meses
-    plan_b["receta"]["fecha_emision"] = hoy - datetime.timedelta(days=61)
     return pedidos
 
 
@@ -1156,7 +1137,7 @@ def _planear_pruebas(rng, usuarios, pedidos, armazones, ahora):
     usan = {c.pk for i, c in enumerate(usuarios["compradores"]) if i % 3 != 2}
     for plan in pedidos:
         de_hoy = plan["fecha"].date() == hoy
-        if de_hoy or (not plan["demo"] and plan["cliente"].pk in usan and rng.random() < 0.65):
+        if de_hoy or (plan["cliente"].pk in usan and rng.random() < 0.65):
             antes_de(plan)
 
     # Visitantes: prueban y no compran
@@ -1247,10 +1228,10 @@ def _fechar_altas(rng, usuarios, pedidos, pruebas, ahora):
             alta = inicio - datetime.timedelta(days=rng.randint(1, 12))
         User.objects.filter(pk=cliente.pk).update(date_joined=alta)
 
-    # El cliente de demo es un alta reciente
-    cliente = usuarios["cliente"]
-    alta = min(primera[cliente.pk], ahora) - datetime.timedelta(days=5)
-    User.objects.filter(pk=cliente.pk).update(date_joined=alta)
+    # El cliente de demo (cliente@optica.demo) es un alta reciente y no tiene pedidos:
+    # los crea en vivo durante la demo
+    alta = ahora - datetime.timedelta(days=5)
+    User.objects.filter(pk=usuarios["cliente"].pk).update(date_joined=alta)
 
 
 class Command(BaseCommand):
@@ -1465,7 +1446,7 @@ class Command(BaseCommand):
 
         ahora = timezone.localtime()
         pedidos = _planear_pedidos(
-            random.Random(42), usuarios["compradores"], usuarios["cliente"], armazones, ahora
+            random.Random(42), usuarios["compradores"], armazones, ahora
         )
         self._crear_pedidos(usuarios, pedidos)
 
