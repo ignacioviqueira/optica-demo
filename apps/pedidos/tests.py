@@ -1135,6 +1135,58 @@ class ConsentimientoVisibleTest(TestCase):
         self.assertNotContains(r, "Consentimiento otorgado el")
 
 
+# ── Recuadro "Próximo paso" del comprobante y etiqueta en Mis pedidos ───────
+
+
+@override_settings(OPTICA_DIRECCION="Calle Falsa 123", OPTICA_HORARIO="Lun a vie 10 a 18 h")
+class ProximoPasoTest(TestCase):
+    def setUp(self):
+        self.cliente = make_user("proxpaso@test.com", "cliente")
+        self.c = Client()
+        self.c.force_login(self.cliente)
+
+    def _comprobante(self, pedido):
+        return self.c.get(reverse("pedidos:comprobante", kwargs={"pedido_id": pedido.pk}))
+
+    def test_con_receta_pide_receta_y_sena(self):
+        pedido = make_pedido(
+            Pedido.TipoLente.CON_RECETA, usuario=self.cliente, total=Decimal("10000")
+        )
+        r = self._comprobante(pedido)
+        self.assertContains(r, "Próximo paso: acercate al local")
+        self.assertContains(r, "Traé tu receta en papel y aboná la seña de $4.000 en")
+        self.assertContains(r, "El saldo de $6.000")
+        self.assertContains(r, "Calle Falsa 123")
+        self.assertContains(r, "Lun a vie 10 a 18 h")
+        self.assertNotContains(r, "Tu armazón queda reservado")
+
+    def test_sin_receta_queda_reservado(self):
+        pedido = make_pedido(
+            Pedido.TipoLente.FILTRO_AZUL, usuario=self.cliente, total=Decimal("10000")
+        )
+        r = self._comprobante(pedido)
+        self.assertContains(r, "Próximo paso: acercate al local")
+        self.assertContains(r, "Tu armazón queda reservado.")
+        self.assertContains(r, "Calle Falsa 123")
+        self.assertNotContains(r, "Traé tu receta en papel")
+
+    def test_historial_marca_pedido_con_receta_sin_sena(self):
+        make_pedido(Pedido.TipoLente.CON_RECETA, usuario=self.cliente, total=Decimal("10000"))
+        r = self.c.get(reverse("pedidos:historial"))
+        self.assertContains(r, "Falta pasar por el local", count=1)
+
+    def test_historial_no_marca_sin_receta_ni_con_sena_pagada(self):
+        make_pedido(Pedido.TipoLente.FILTRO_AZUL, usuario=self.cliente, total=Decimal("5000"))
+        make_pedido(
+            Pedido.TipoLente.CON_RECETA,
+            usuario=self.cliente,
+            total=Decimal("10000"),
+            sena_pagada=True,
+        )
+        r = self.c.get(reverse("pedidos:historial"))
+        self.assertNotContains(r, "Falta pasar por el local")
+
+
 # ── Retención y purga de recetas (comando purgar_recetas) ───────────────────
 
 

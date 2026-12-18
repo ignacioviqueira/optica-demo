@@ -298,7 +298,14 @@ def comprobante(request, pedido_id):
     if vaciar:
         del request.session["vaciar_carrito"]
     return render(
-        request, "pedidos/comprobante.html", {"pedido": pedido, "vaciar_carrito": vaciar}
+        request,
+        "pedidos/comprobante.html",
+        {
+            "pedido": pedido,
+            "vaciar_carrito": vaciar,
+            "optica_direccion": settings.OPTICA_DIRECCION,
+            "optica_horario": settings.OPTICA_HORARIO,
+        },
     )
 
 

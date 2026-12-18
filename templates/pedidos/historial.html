@@ -82,6 +82,9 @@
 
           <td class="text-center">
             {% include "pedidos/_badge_estado.html" with estado=pedido.estado %}
+            {% if user.rol == "cliente" and pedido.estado == "pendiente_validacion" and pedido.requiere_receta and not pedido.sena_pagada %}
+            <div><span class="badge bg-warning text-dark mt-1">Falta pasar por el local</span></div>
+            {% endif %}
           </td>
 
           <td class="text-end">

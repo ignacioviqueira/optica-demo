@@ -11,11 +11,35 @@
       {% if pedido.estado == "pendiente_validacion" %}
       <div class="display-5 mb-2 text-success">✓</div>
       <h3 class="fw-bold">¡Pedido registrado!</h3>
-      <p class="text-muted">Tu pedido está pendiente de validación por el equipo de ventas.</p>
+      <p class="text-muted mb-1">Tu pedido está pendiente de validación por el equipo de ventas.</p>
+      <p class="fw-semibold mb-0">Pedido #{{ pedido.pk|stringformat:"05d" }}</p>
       {% else %}
       <h3 class="fw-bold">Pedido #{{ pedido.pk|stringformat:"05d" }}</h3>
       {% endif %}
     </div>
+
+    {% if pedido.estado == "pendiente_validacion" and not pedido.sena_pagada %}
+    <!-- Próximo paso: lo primero que ve el cliente -->
+    <div class="alert alert-warning border-warning border-2 shadow-sm d-flex gap-3 mb-4" role="alert"
+         id="proximo-paso">
+      <div class="fs-1 lh-1" aria-hidden="true">&#128205;</div>
+      <div>
+        <h5 class="alert-heading fw-bold mb-2">Próximo paso: acercate al local</h5>
+        {% if pedido.requiere_sena %}
+        <p class="mb-2">Traé tu receta en papel y aboná la seña de ${{ pedido.sena_monto|precio_ar }} en
+          efectivo para que empecemos a fabricar tus lentes. El saldo de ${{ pedido.saldo|precio_ar }}
+          se paga al retirar.</p>
+        {% else %}
+        <p class="mb-2">Tu armazón queda reservado. Te avisamos por correo cuando esté listo; el pago
+          es en el local al retirarlo.</p>
+        {% endif %}
+        <div class="small">
+          <div><strong>Dirección:</strong> {{ optica_direccion }}</div>
+          <div><strong>Horario:</strong> {{ optica_horario }}</div>
+        </div>
+      </div>
+    </div>
+    {% endif %}
 
     <!-- Timeline -->
     <div class="card border-0 shadow-sm mb-4">
@@ -83,24 +107,10 @@
             <span class="fw-semibold">Saldo al retirar:</span>
             <span class="fw-bold">${{ pedido.saldo|precio_ar }}</span>
           </div>
-          <p class="text-muted mt-2 mb-0" style="font-size:.72rem;">
-            Los lentes recetados requieren una seña del 40% del total del pedido para
-            iniciar la fabricación. El saldo se abona al retirar.
-          </p>
         </div>
         {% endif %}
 
-        {% if pedido.estado == "pendiente_validacion" %}
-        <div class="alert alert-info py-2 small mb-3">
-          {% if pedido.requiere_sena %}
-            Pasá por el local para abonar la seña e iniciar la fabricación.
-            Te avisaremos cuando estén listos.
-          {% else %}
-            El pago se realiza de forma presencial al retirar el pedido en el local.
-            Te avisaremos cuando esté listo para retirar.
-          {% endif %}
-        </div>
-        {% elif pedido.estado == "en_proceso" %}
+        {% if pedido.estado == "en_proceso" %}
         <div class="alert alert-info py-2 small mb-3">
           Tu pedido está en proceso de fabricación. Te avisaremos cuando esté listo para retirar.
         </div>
@@ -191,7 +201,7 @@
           </div>
           {% else %}
           <div class="alert alert-warning py-2 mt-2 small">
-            Receta no adjuntada — presentala al retirar el pedido.
+            Receta no adjuntada — traé la receta en papel al local.
           </div>
           {% endif %}
         {% endif %}
