@@ -83,6 +83,11 @@ class Producto(models.Model):
         return f"{self.marca} — {self.nombre}"
 
     @property
+    def nombre_completo(self) -> str:
+        """"Marca Modelo" (p. ej. "Carrera 8868"), como se muestra en pedidos."""
+        return f"{self.marca} {self.nombre}".strip()
+
+    @property
     def stock_critico(self) -> bool:
         """True cuando el stock llegó al mínimo o lo superó (dispara alerta HU-14)."""
         return self.stock_actual <= self.stock_minimo

@@ -1162,11 +1162,43 @@ class ProximoPasoTest(TestCase):
         )
         r = self._comprobante(pedido)
         self.assertContains(r, "Próximo paso: acercate al local")
-        self.assertContains(r, "Traé tu receta en papel y aboná la seña de $4.000 en")
+        self.assertContains(r, "Traé tu receta original y aboná la seña de $4.000 en efectivo para que empecemos")
         self.assertContains(r, "El saldo de $6.000")
         self.assertContains(r, "Calle Falsa 123")
         self.assertContains(r, "Lun a vie 10 a 18 h")
         self.assertNotContains(r, "Tu armazón queda reservado")
+
+    def test_con_receta_cargada_pide_traer_la_original_para_verificarla(self):
+        pedido = self._pedido_con_graduacion()
+        r = self._comprobante(pedido)
+        self.assertContains(
+            r, "Traé tu receta original para verificarla y aboná la seña de $4.000 en efectivo."
+        )
+        self.assertContains(r, "El saldo de $6.000")
+        self.assertNotContains(r, "para que empecemos a fabricar")
+        self.assertNotContains(r, "Receta: la trae al local")
+
+    def _pedido_con_graduacion(self):
+        pedido = make_pedido(
+            Pedido.TipoLente.CON_RECETA, usuario=self.cliente, total=Decimal("10000")
+        )
+        pedido.receta = Receta.objects.create(
+            usuario=self.cliente,
+            esfera_od=Decimal("-2.00"),
+            cilindro_od=Decimal("-0.50"),
+            eje_od=90,
+            dnp=Decimal("62"),
+            fecha_emision=datetime.date(2025, 1, 1),
+        )
+        pedido.save()
+        return pedido
+
+    def test_comprobante_muestra_marca_y_modelo(self):
+        pedido = make_pedido(
+            Pedido.TipoLente.FILTRO_AZUL, usuario=self.cliente, total=Decimal("10000")
+        )
+        r = self._comprobante(pedido)
+        self.assertContains(r, "<td>Marca Test Prod Test</td>", html=True)
 
     def test_sin_receta_queda_reservado(self):
         pedido = make_pedido(
@@ -1176,7 +1208,7 @@ class ProximoPasoTest(TestCase):
         self.assertContains(r, "Próximo paso: acercate al local")
         self.assertContains(r, "Tu armazón queda reservado.")
         self.assertContains(r, "Calle Falsa 123")
-        self.assertNotContains(r, "Traé tu receta en papel")
+        self.assertNotContains(r, "Traé tu receta original")
 
     def test_historial_marca_pedido_con_receta_sin_sena(self):
         make_pedido(Pedido.TipoLente.CON_RECETA, usuario=self.cliente, total=Decimal("10000"))
@@ -1255,10 +1287,33 @@ class RecetaEnPapelTest(TestCase):
 
     # ── Checkout ─────────────────────────────────────────────────────────
 
-    def test_checkout_ofrece_llevar_la_receta_en_papel(self):
+    def test_checkout_avisa_que_traiga_la_receta_y_ofrece_cargar_datos_plegado(self):
         self.c.force_login(self.cliente)
         r = self.c.get(reverse("pedidos:checkout"))
-        self.assertContains(r, "Llevo la receta en papel al local")
+        self.assertContains(r, "Traé tu receta original al local:")
+        self.assertContains(r, "el óptico necesita verla para")
+        self.assertContains(r, "Cargar los datos de mi receta (opcional)")
+        self.assertContains(r, "Nos sirve de respaldo y agiliza la preparación de tu pedido.")
+        html = r.content.decode()
+        detalles = re.search(r'<details[^>]*id="datos-receta"[^>]*>', html).group(0)
+        self.assertNotIn("open", detalles)  # cerrado por defecto
+        self.assertNotIn("modo_receta", html)
+        self.assertNotIn("Llevo la receta en papel", html)
+
+    def test_checkout_nombra_los_productos_con_la_marca(self):
+        self.c.force_login(self.cliente)
+        r = self.c.get(reverse("pedidos:checkout"))
+        self.assertEqual(r.context["nombres_productos"][str(self.prod.pk)], "Marca Test Prod Test")
+        self.assertContains(r, "Marca Test Prod Test")
+
+    def test_checkout_con_solo_la_imagen_crea_pedido_pendiente(self):
+        r = self._checkout(consentimiento_receta="on", receta_imagen=make_png_file())
+        self.assertEqual(r.status_code, 302)
+        pedido = Pedido.objects.get(usuario=self.cliente)
+        self.assertTrue(pedido.receta_imagen)
+        self.assertIsNone(pedido.receta)
+        self.assertTrue(pedido.receta_pendiente)
+        pedido.receta_imagen.delete(save=False)
 
     def test_checkout_con_receta_sin_datos_crea_pedido_pendiente(self):
         r = self._checkout(consentimiento_receta="on")

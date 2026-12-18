@@ -26,9 +26,13 @@
       <div>
         <h5 class="alert-heading fw-bold mb-2">Próximo paso: acercate al local</h5>
         {% if pedido.requiere_sena and not pedido.sena_pagada %}
-        <p class="mb-2">Traé tu receta en papel y aboná la seña de ${{ pedido.sena_monto|precio_ar }} en
-          efectivo para que empecemos a fabricar tus lentes. El saldo de ${{ pedido.saldo|precio_ar }}
-          se paga al retirar.</p>
+        <p class="mb-2">
+          {% if pedido.receta %}
+          Traé tu receta original para verificarla y aboná la seña de ${{ pedido.sena_monto|precio_ar }} en efectivo.
+          {% else %}
+          Traé tu receta original y aboná la seña de ${{ pedido.sena_monto|precio_ar }} en efectivo para que empecemos a fabricar tus lentes.
+          {% endif %}
+          El saldo de ${{ pedido.saldo|precio_ar }} se paga al retirar.</p>
         {% elif pedido.receta_pendiente %}
         <p class="mb-2">Traé tu receta en papel para que podamos mandar a fabricar tus lentes.</p>
         {% else %}
@@ -137,7 +141,7 @@
           <tbody>
             {% for d in pedido.detalles.all %}
             <tr>
-              <td>{{ d.producto.nombre }}</td>
+              <td>{{ d.producto.nombre_completo }}</td>
               <td>{{ d.get_tipo_lente_display|default:"—" }}</td>
               <td class="text-center">{{ d.cantidad }}</td>
               <td class="text-end">${{ d.subtotal|precio_ar }}</td>

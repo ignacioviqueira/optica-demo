@@ -229,6 +229,10 @@ def checkout(request):
             "retencion_meses": settings.RECETAS_RETENCION_MESES,
             "tipos_lente": [(t, Pedido.TipoLente(t).label) for t in _TIPOS_OFRECIDOS],
             "precios_actualizados": request.session.pop("precios_actualizados", {}),
+            # Nombre "Marca Modelo" por producto: el carrito del navegador puede no traer la marca
+            "nombres_productos": {
+                str(p.pk): p.nombre_completo for p in Producto.objects.filter(activo=True)
+            },
         },
     )
 

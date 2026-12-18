@@ -8,6 +8,7 @@
 </div>
 
 {{ precios_actualizados|json_script:"precios-actualizados" }}
+{{ nombres_productos|json_script:"nombres-productos" }}
 
 <div id="carrito-vacio-msg" class="text-center py-5 d-none">
   <div class="display-6 mb-2">&#128722;</div>
@@ -73,7 +74,7 @@
             </template>
 
             <ul class="list-unstyled text-muted mt-3 mb-0" style="font-size:.76rem;">
-              <li><strong>Con receta:</strong> cargás los datos de graduación o la imagen, o llevás la receta en papel al local.</li>
+              <li><strong>Con receta:</strong> traés tu receta original al local; si querés, cargás los datos como respaldo.</li>
               <li><strong>Filtro de luz azul:</strong> sin graduación, ideal para trabajar frente a pantallas.</li>
               <li><strong>Recambio de armazón:</strong> cambiás solo el armazón: se colocan tus cristales actuales, sin nueva graduación.</li>
               <li><strong>Lente neutro (sin aumento):</strong> armazón con lente neutro, sin corrección.</li>
@@ -92,25 +93,16 @@
             <!-- Bloque de prescripción — una sola vez, si algún armazón es "Con receta" -->
             <div id="bloque-receta" class="d-none border-top mt-3 pt-3">
 
-              <!-- Opcional: sin datos, la receta en papel se lleva al local -->
-              <div class="mb-3">
-                <div class="form-check">
-                  <input class="form-check-input" type="radio" name="modo_receta"
-                         id="modo-papel" value="papel" checked>
-                  <label class="form-check-label fw-semibold" for="modo-papel">
-                    Llevo la receta en papel al local
-                  </label>
-                </div>
-                <div class="form-check">
-                  <input class="form-check-input" type="radio" name="modo_receta"
-                         id="modo-datos" value="datos">
-                  <label class="form-check-label" for="modo-datos">
-                    Cargo los datos de mi receta ahora
-                  </label>
-                </div>
+              <div class="alert alert-warning py-2 small">
+                <strong>Traé tu receta original al local:</strong> el óptico necesita verla para
+                verificarla antes de fabricar tus lentes.
               </div>
 
-              <div id="campos-receta" class="d-none">
+              <details id="datos-receta" class="mb-3">
+                <summary class="fw-semibold small">Cargar los datos de mi receta (opcional)</summary>
+                <p class="text-muted small mt-2">
+                  Nos sirve de respaldo y agiliza la preparación de tu pedido.
+                </p>
 
               <!-- OD -->
               <p class="small fw-semibold text-uppercase mb-2"
@@ -189,7 +181,7 @@
               <input class="form-control form-control-sm" type="file"
                      name="receta_imagen" accept=".jpg,.jpeg,.png,.pdf" id="input-receta">
               <div class="form-text">JPG, PNG o PDF (máx. 5 MB).</div>
-              </div>
+              </details>
 
               <!-- Consentimiento: obligatorio si algún armazón es con_receta -->
               <div class="form-check mt-3 border-top pt-3">
@@ -238,20 +230,17 @@ document.addEventListener("DOMContentLoaded", () => {
     avisoSena.classList.toggle("d-none", !esConReceta);
     // Obligatorio solo mientras se ve: un "required" oculto bloquea el envío en silencio.
     document.getElementById("consentimiento_receta").required = esConReceta;
+    // Sin armazón con receta el bloque queda oculto: sus datos no se envían ni validan.
+    document.querySelectorAll("#datos-receta input").forEach(i => { i.disabled = !esConReceta; });
   }
 
   opciones.addEventListener("change", actualizarBloque);
 
-  // "Llevo la receta en papel": se ocultan y deshabilitan los datos para que no se envíen.
-  const camposReceta = document.getElementById("campos-receta");
-  function actualizarModoReceta() {
-    const cargaDatos = document.getElementById("modo-datos").checked;
-    camposReceta.classList.toggle("d-none", !cargaDatos);
-    camposReceta.querySelectorAll("input").forEach(i => { i.disabled = !cargaDatos; });
-  }
-  document.querySelectorAll("input[name=modo_receta]").forEach(
-    r => r.addEventListener("change", actualizarModoReceta));
-  actualizarModoReceta();
+  // Un dato inválido dentro del bloque plegado no se puede enfocar: se abre para mostrarlo.
+  document.getElementById("form-checkout").addEventListener("invalid", e => {
+    const bloque = e.target.closest("details");
+    if (bloque) bloque.open = true;
+  }, true);
 
   // ── Validación de campos de prescripción ─────────────────────────
   const MSG_PASO = "La graduación va en pasos de 0,25 (ej: −2,50 / −2,75).";
@@ -278,6 +267,11 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // ── Cargar resumen del carrito ────────────────────────────────────
+  // El nombre sale de la base ("Marca Modelo"), no del dato guardado en el navegador.
+  const nombres = JSON.parse(document.getElementById("nombres-productos").textContent);
+  const nombreDe = item => nombres[item.id] || item.nombre;
+  const escapar = t => String(t).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"}[c]));
+
   const carrito = JSON.parse(localStorage.getItem("carrito") || "[]");
 
   // Si el servidor avisó cambios de precio, el carrito pasa a mostrar los actuales.
@@ -303,7 +297,7 @@ document.addEventListener("DOMContentLoaded", () => {
     total += sub;
     tbody.insertAdjacentHTML("beforeend",
       `<tr>
-        <td>${item.nombre}</td>
+        <td>${escapar(nombreDe(item))}</td>
         <td class="text-center">${item.cantidad}</td>
         <td class="text-end">${fmt(sub)}</td>
       </tr>`);
@@ -318,7 +312,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const select = fila.querySelector("select");
     select.id = select.name = `tipo_lente_${item.id}`;
     etiqueta.htmlFor = select.id;
-    etiqueta.textContent = item.cantidad > 1 ? `${item.nombre} (×${item.cantidad})` : item.nombre;
+    const nombre = nombreDe(item);
+    etiqueta.textContent = item.cantidad > 1 ? `${nombre} (×${item.cantidad})` : nombre;
     opciones.appendChild(fila);
   });
   actualizarBloque();
