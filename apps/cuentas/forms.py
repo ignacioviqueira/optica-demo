@@ -90,3 +90,43 @@ class RegisterForm(CamposObligatoriosMixin, UserCreationForm):
             username = f"{base}{n}"
             n += 1
         return username
+
+
+class AltaClienteLocalForm(forms.Form):
+    """
+    Alta de un cliente que compra en el local (la carga Ventas o Gerencia).
+
+    La cuenta queda con rol cliente y SIN contraseña utilizable. Todavía no está
+    resuelto cómo la activa el cliente (p. ej. un enlace para elegir contraseña por
+    correo, o que Gerencia le asigne una): hasta entonces solo existe para asociarle
+    pedidos y no puede iniciar sesión.
+    """
+
+    first_name = forms.CharField(label="Nombre", max_length=150)
+    last_name = forms.CharField(label="Apellido", max_length=150)
+    email = forms.EmailField(label="Correo electrónico")
+    telefono = forms.CharField(label="Teléfono (opcional)", max_length=30, required=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for campo in self.fields.values():
+            campo.widget.attrs["class"] = f"{_INPUT_CLASS} form-control-sm"
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].lower()
+        if User.objects.filter(email__iexact=email).exists():
+            raise ValidationError("Ya existe una cuenta con ese correo electrónico.")
+        return email
+
+    def save(self):
+        user = User(
+            email=self.cleaned_data["email"],
+            first_name=self.cleaned_data["first_name"].strip(),
+            last_name=self.cleaned_data["last_name"].strip(),
+            telefono=self.cleaned_data["telefono"].strip(),
+            rol=User.Rol.CLIENTE,
+            username=RegisterForm._unique_username(self.cleaned_data["email"]),
+        )
+        user.set_unusable_password()
+        user.save()
+        return user

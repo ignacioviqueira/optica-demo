@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% load inventario_extras %}
+{% block title %}Nuevo pedido en el local — Óptica Demo{% endblock %}
+
+{% block content %}
+<div class="d-flex align-items-center gap-2 mb-4">
+  <a href="{% url 'pedidos:operativo' %}" class="btn btn-outline-secondary btn-sm">← Volver</a>
+  <h2 class="fw-bold mb-0">Nuevo pedido en el local</h2>
+</div>
+
+<!-- Paso 1: cliente -->
+<div class="card border-0 shadow-sm mb-3">
+  <div class="card-header bg-white fw-semibold">1. Cliente</div>
+  <div class="card-body">
+    {% if cliente %}
+    <div class="d-flex justify-content-between align-items-center">
+      <div>
+        <div class="fw-semibold">{{ cliente.get_full_name|default:"—" }}</div>
+        <div class="text-muted small">
+          {{ cliente.email }}{% if cliente.telefono %} · {{ cliente.telefono }}{% endif %}
+        </div>
+      </div>
+      <a href="{% url 'pedidos:pedido_local' %}" class="btn btn-outline-secondary btn-sm">Cambiar cliente</a>
+    </div>
+    {% else %}
+    <form method="get" class="input-group mb-3" style="max-width:480px;">
+      <input type="search" name="q" value="{{ q }}" class="form-control form-control-sm"
+             placeholder="Buscar por nombre o email…">
+      <button class="btn btn-outline-secondary btn-sm" type="submit">Buscar</button>
+    </form>
+    {% if q %}
+      {% if resultados %}
+      <div class="list-group mb-3" id="resultados-clientes">
+        {% for c in resultados %}
+        <a href="{% url 'pedidos:pedido_local' %}?cliente={{ c.pk }}"
+           class="list-group-item list-group-item-action">
+          <span class="fw-medium">{{ c.get_full_name|default:"—" }}</span>
+          <span class="text-muted small ms-2">{{ c.email }}</span>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="text-muted small">No hay clientes que coincidan. Podés darlo de alta acá abajo.</p>
+      {% endif %}
+    {% endif %}
+
+    <details {% if form_alta.errors %}open{% endif %}>
+      <summary class="fw-semibold small mb-2">Dar de alta un cliente nuevo</summary>
+      <form method="post" class="row g-2 mt-1" id="form-alta">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="alta">
+        {% for campo in form_alta %}
+        <div class="col-md-6">
+          <label class="form-label small mb-1" for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+          {{ campo }}
+          {% for e in campo.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+        </div>
+        {% endfor %}
+        <div class="col-12">
+          <button type="submit" class="btn btn-primary btn-sm">Dar de alta y seguir</button>
+        </div>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+</div>
+
+{% if cliente %}
+<form method="post" enctype="multipart/form-data" id="form-pedido-local">
+  {% csrf_token %}
+  <input type="hidden" name="cliente" value="{{ cliente.pk }}">
+
+  <!-- Paso 2: armazones -->
+  <div class="card border-0 shadow-sm mb-3">
+    <div class="card-header bg-white fw-semibold">2. Armazones</div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Producto</th>
+            <th class="text-end">Precio</th>
+            <th class="text-center">Stock</th>
+            <th style="width:6rem;">Cantidad</th>
+            <th style="width:15rem;">Tipo de lente</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in filas %}
+          <tr>
+            <td>{{ f.p.nombre }} <span class="text-muted small">{{ f.p.marca }}</span></td>
+            <td class="text-end">${{ f.p.precio|precio_ar }}</td>
+            <td class="text-center">{{ f.p.stock_actual }}</td>
+            <td>
+              <input type="number" min="0" max="{{ f.p.stock_actual }}" step="1"
+                     class="form-control form-control-sm" name="cant_{{ f.p.pk }}"
+                     value="{{ f.cant }}" placeholder="0">
+            </td>
+            <td>
+              <select class="form-select form-select-sm tipo-lente" name="tipo_{{ f.p.pk }}">
+                <option value="">Elegí…</option>
+                {% for valor, etiqueta in tipos_lente %}
+                <option value="{{ valor }}"{% if f.tipo == valor %} selected{% endif %}>{{ etiqueta }}</option>
+                {% endfor %}
+              </select>
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="5" class="text-muted text-center py-3">No hay productos con stock.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Paso 3: receta, consentimiento y seña (solo con algún armazón con receta) -->
+  <div class="card border-0 shadow-sm mb-3 d-none" id="bloque-receta-local">
+    <div class="card-header bg-white fw-semibold">3. Receta y seña</div>
+    <div class="card-body">
+      <p class="text-muted small">
+        Podés cargar la graduación ahora o dejarla pendiente: se carga después desde el detalle del pedido.
+        {% if valores %}Si hubo un error, volvé a adjuntar la foto de la receta: no se conserva.{% endif %}
+      </p>
+      {% include "pedidos/_form_graduacion.html" %}
+      <div class="form-check mt-2">
+        <input class="form-check-input" type="checkbox" name="consentimiento_receta"
+               id="consentimiento_receta"{% if valores.consentimiento_receta %} checked{% endif %}>
+        <label class="form-check-label" for="consentimiento_receta">
+          El cliente autorizó el uso de su receta
+        </label>
+      </div>
+      <div class="form-check mt-2">
+        <input class="form-check-input" type="checkbox" name="sena_pagada"
+               id="sena_pagada"{% if valores.sena_pagada %} checked{% endif %}>
+        <label class="form-check-label" for="sena_pagada">Seña cobrada ahora</label>
+      </div>
+    </div>
+  </div>
+
+  <button type="submit" class="btn btn-success">Crear pedido</button>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const bloque = document.getElementById("bloque-receta-local");
+  if (!bloque) return;
+  const selects = document.querySelectorAll("select.tipo-lente");
+  function actualizar() {
+    const hay = [...selects].some(s => s.value === "con_receta");
+    bloque.classList.toggle("d-none", !hay);
+  }
+  selects.forEach(s => s.addEventListener("change", actualizar));
+  actualizar();
+})();
+</script>
+{% endblock %}

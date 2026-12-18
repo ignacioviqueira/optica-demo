@@ -23,6 +23,7 @@
         <p class="mb-1 fw-semibold">{{ pedido.usuario.get_full_name|default:"—" }}</p>
         <p class="mb-1 text-muted small">{{ pedido.usuario.email }}</p>
         <p class="mb-1 text-muted small">Fecha del pedido: {{ pedido.fecha|date:"d/m/Y H:i" }}</p>
+        <p class="mb-1 text-muted small">Canal: {{ pedido.get_canal_display }}</p>
         {% if pedido.consentimiento_receta_en %}
         <p class="mb-0 small text-muted mt-1">
           Consentimiento otorgado el {{ pedido.consentimiento_receta_en|date:"d/m/Y" }}
@@ -158,45 +159,7 @@
         <form method="post" enctype="multipart/form-data"
               action="{% url 'pedidos:cargar_receta' pedido.pk %}">
           {% csrf_token %}
-          {% for o in ojos %}
-          <p class="small fw-semibold text-uppercase mb-2"
-             style="font-size:.7rem;letter-spacing:.06em;color:#64748b;">{{ o.nombre }}</p>
-          <div class="row g-2 mb-3">
-            <div class="col-4">
-              <label class="form-label small mb-1" for="esfera_{{ o.ojo }}">Esfera</label>
-              <input type="number" class="form-control form-control-sm"
-                     id="esfera_{{ o.ojo }}" name="esfera_{{ o.ojo }}" step="0.25" value="{{ o.esfera }}">
-            </div>
-            <div class="col-4">
-              <label class="form-label small mb-1" for="cilindro_{{ o.ojo }}">Cilindro</label>
-              <input type="number" class="form-control form-control-sm"
-                     id="cilindro_{{ o.ojo }}" name="cilindro_{{ o.ojo }}" step="0.25" value="{{ o.cilindro }}">
-            </div>
-            <div class="col-4">
-              <label class="form-label small mb-1" for="eje_{{ o.ojo }}">Eje (0–180)</label>
-              <input type="number" class="form-control form-control-sm"
-                     id="eje_{{ o.ojo }}" name="eje_{{ o.ojo }}" min="0" max="180" step="1" value="{{ o.eje }}">
-            </div>
-          </div>
-          {% endfor %}
-          <div class="row g-2 mb-3">
-            <div class="col-6">
-              <label class="form-label small mb-1" for="dnp">DNP total (mm)</label>
-              <input type="number" class="form-control form-control-sm"
-                     id="dnp" name="dnp" step="0.5" value="{{ valores.dnp }}">
-            </div>
-            <div class="col-6">
-              <label class="form-label small mb-1" for="fecha_emision">Fecha de emisión</label>
-              <input type="date" class="form-control form-control-sm"
-                     id="fecha_emision" name="fecha_emision" value="{{ valores.fecha_emision }}">
-            </div>
-          </div>
-          <label class="form-label small fw-semibold mb-1">
-            Foto de la receta <span class="fw-normal text-muted">(opcional)</span>
-          </label>
-          <input class="form-control form-control-sm mb-1" type="file"
-                 name="receta_imagen" accept=".jpg,.jpeg,.png,.pdf">
-          <div class="form-text mb-3">JPG, PNG o PDF (máx. 5 MB).</div>
+          {% include "pedidos/_form_graduacion.html" %}
           <button type="submit" class="btn btn-primary btn-sm">Guardar graduación</button>
         </form>
       </div>

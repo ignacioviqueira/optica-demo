@@ -92,6 +92,12 @@ class Pedido(models.Model):
         ENTREGADO = "entregado", "Entregado"
         RECHAZADO = "rechazado", "Rechazado"
 
+    class Canal(models.TextChoices):
+        """Por dónde entró el pedido: la web o una venta cargada en el local."""
+
+        WEB = "web", "Web"
+        LOCAL = "local", "Local"
+
     class TipoLente(models.TextChoices):
         """
         Tipo de lente de cada armazón (se guarda en DetallePedido).
@@ -113,6 +119,7 @@ class Pedido(models.Model):
         related_name="pedidos",
     )
     fecha = models.DateTimeField(default=timezone.now)
+    canal = models.CharField(max_length=10, choices=Canal.choices, default=Canal.WEB)
     total = models.DecimalField(max_digits=12, decimal_places=2)
     estado = models.CharField(
         max_length=25,

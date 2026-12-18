@@ -9,6 +9,7 @@ from .views import (
     operativo,
     orden_trabajo_pdf,
     pedido_detalle,
+    pedido_local,
     receta_imagen,
     volver_a_comprar,
 )
@@ -22,6 +23,7 @@ urlpatterns = [
     path("historial/", historial, name="historial"),
     path("<int:pedido_id>/volver-a-comprar/", volver_a_comprar, name="volver_a_comprar"),
     path("operativo/", operativo, name="operativo"),
+    path("operativo/nuevo/", pedido_local, name="pedido_local"),
     path("operativo/<int:pedido_id>/", pedido_detalle, name="pedido_detalle"),
     path("operativo/<int:pedido_id>/receta/", cargar_receta, name="cargar_receta"),
     path("operativo/<int:pedido_id>/orden-trabajo/", orden_trabajo_pdf, name="orden_trabajo_pdf"),

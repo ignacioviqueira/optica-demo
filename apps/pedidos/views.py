@@ -14,10 +14,11 @@ import json
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib import messages
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -29,16 +30,19 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.cuentas.decorators import login_requerido, rol_requerido
+from apps.cuentas.forms import AltaClienteLocalForm
 from apps.integracion.webhooks import (
     notificar_pedido_listo,
     notificar_pedido_validado,
-    notificar_stock_critico,
 )
 from apps.inventario.models import Producto
 from apps.inventario.templatetags.inventario_extras import precio_ar
 
-from .models import DetallePedido, Pedido, Receta
+from .models import Pedido, Receta
 from .pdf_utils import generar_orden_trabajo
+from .servicios import PreciosCambiaron, crear_pedido, marcar_sena_pagada
+
+User = get_user_model()
 
 # Tipos que se pueden elegir: "descanso" queda solo para el historial
 _TIPOS_OFRECIDOS = [
@@ -100,19 +104,6 @@ def _error_imagen_receta(archivo):
     if archivo.size > _RECETA_MAX_BYTES:
         return "El archivo de receta no puede superar los 5 MB."
     return None
-
-
-class _PreciosCambiaron(Exception):
-    """El carrito muestra precios distintos a los actuales: hay que reconfirmar."""
-
-
-def _precio_del_carrito(item):
-    """Precio que el navegador dice haber mostrado, o None si no es un número."""
-    try:
-        precio = Decimal(str(item["precio"]))
-    except (InvalidOperation, KeyError):
-        return None
-    return precio if precio.is_finite() else None
 
 
 # ── Vistas HTML ────────────────────────────────────────────────────────────────
@@ -193,63 +184,17 @@ def checkout(request):
                     messages.error(request, error)
                     return redirect("pedidos:checkout")
 
-        validated = []
-        cambios_de_precio = {}  # pk → (nombre, precio del carrito, precio actual)
         try:
-            with transaction.atomic():
-                for item in items:
-                    prod = get_object_or_404(Producto, pk=item["id"], activo=True)
-                    cantidad = max(1, int(item.get("cantidad", 1)))
-                    if prod.stock_actual < cantidad:
-                        raise ValueError(f"Stock insuficiente para {prod.nombre}.")
-                    # El precio SIEMPRE sale de la base. El del carrito solo sirve para
-                    # avisar si el cliente estaba viendo otro valor.
-                    visto = _precio_del_carrito(item)
-                    if visto is not None and visto != prod.precio:
-                        cambios_de_precio[prod.pk] = (prod.nombre, visto, prod.precio)
-                    validated.append((prod, cantidad, prod.precio, tipos[str(item["id"])]))
-
-                if cambios_de_precio:
-                    raise _PreciosCambiaron
-
-                total = sum(p * c for _, c, p, _ in validated)
-                pedido = Pedido.objects.create(
-                    usuario=request.user,
-                    total=total,
-                    consentimiento_receta_en=timezone.now() if con_receta else None,
-                )
-
-                # Orden fijo por pk: dos carritos con los mismos productos no se traban entre sí.
-                for prod, cantidad, precio, tipo in sorted(validated, key=lambda v: v[0].pk):
-                    DetallePedido.objects.create(
-                        pedido=pedido,
-                        producto=prod,
-                        cantidad=cantidad,
-                        precio_unitario=precio,
-                        tipo_lente=tipo,
-                    )
-                    prod.descontar_stock(cantidad)
-
-                # Adjuntar receta (solo si algún armazón la lleva)
-                save_fields = []
-                if con_receta:
-                    if receta_data:
-                        receta_obj = Receta.objects.create(usuario=request.user, **receta_data)
-                        pedido.receta = receta_obj
-                        save_fields.append("receta")
-                    if has_imagen:
-                        pedido.receta_imagen = request.FILES["receta_imagen"]
-                        save_fields.append("receta_imagen")
-
-                if save_fields:
-                    pedido.save(update_fields=save_fields)
-
-            # Notificar stock crítico fuera de la transacción (no bloqueante)
-            for prod, *_ in validated:
-                if prod.stock_critico:
-                    notificar_stock_critico(prod)
-
-        except _PreciosCambiaron:
+            pedido = crear_pedido(
+                usuario=request.user,
+                items=items,
+                tipos=tipos,
+                con_receta=con_receta,
+                receta_data=receta_data,
+                receta_imagen=request.FILES["receta_imagen"] if has_imagen else None,
+            )
+        except PreciosCambiaron as exc:
+            cambios_de_precio = exc.cambios
             for nombre, antes, ahora in cambios_de_precio.values():
                 # Con centavos de por medio, redondear podría mostrar "de $X a $X".
                 formato = precio_ar
@@ -426,6 +371,137 @@ def operativo(request):
     )
 
 
+def _ojos(valores=None):
+    """Campos de graduación por ojo, con los valores ya ingresados (si los hay)."""
+    valores = valores or {}
+    return [
+        {
+            "ojo": ojo,
+            "nombre": nombre,
+            "esfera": valores.get(f"esfera_{ojo}", ""),
+            "cilindro": valores.get(f"cilindro_{ojo}", ""),
+            "eje": valores.get(f"eje_{ojo}", ""),
+        }
+        for ojo, nombre in (("od", "Ojo derecho (OD)"), ("oi", "Ojo izquierdo (OI)"))
+    ]
+
+
+def _buscar_clientes(q):
+    """Clientes cuyo nombre, apellido o email contienen cada palabra buscada."""
+    clientes = User.objects.filter(rol=User.Rol.CLIENTE)
+    for palabra in q.split():
+        clientes = clientes.filter(
+            Q(first_name__icontains=palabra)
+            | Q(last_name__icontains=palabra)
+            | Q(email__icontains=palabra)
+        )
+    return clientes.order_by("last_name", "first_name", "email")[:20]
+
+
+def _render_local(request, cliente=None, valores=None, form_alta=None, q=""):
+    valores = valores or {}
+    filas = [
+        {
+            "p": p,
+            "cant": valores.get(f"cant_{p.pk}", ""),
+            "tipo": valores.get(f"tipo_{p.pk}", ""),
+        }
+        for p in Producto.objects.filter(activo=True, stock_actual__gt=0).order_by("nombre")
+    ]
+    return render(
+        request,
+        "pedidos/pedido_local.html",
+        {
+            "q": q,
+            "resultados": _buscar_clientes(q) if q else [],
+            "cliente": cliente,
+            "form_alta": form_alta or AltaClienteLocalForm(),
+            "filas": filas,
+            "tipos_lente": [(t, Pedido.TipoLente(t).label) for t in _TIPOS_OFRECIDOS],
+            "ojos": _ojos(valores),
+            "valores": valores,
+        },
+    )
+
+
+def _cliente_por_pk(pk):
+    return User.objects.filter(pk=pk, rol=User.Rol.CLIENTE).first() if str(pk).isdigit() else None
+
+
+@rol_requerido("ventas", "gerencia")
+def pedido_local(request):
+    """
+    Pedido cargado en el local por Ventas o Gerencia para un cliente que no compró por
+    la web. Paso 1: elegir (o dar de alta) al cliente. Paso 2: armazones, cantidad y tipo
+    de lente. Paso 3: receta (graduación opcional), consentimiento y seña. El pedido se
+    crea con el mismo servicio que el checkout y queda pendiente de validación.
+    """
+    if request.method != "POST":
+        cliente = _cliente_por_pk(request.GET.get("cliente", ""))
+        return _render_local(request, cliente, q=request.GET.get("q", "").strip())
+
+    if request.POST.get("accion") == "alta":
+        form = AltaClienteLocalForm(request.POST)
+        if not form.is_valid():
+            return _render_local(request, form_alta=form)
+        cliente = form.save()
+        messages.success(request, f"Cliente {cliente.get_full_name()} dado de alta.")
+        return redirect(f"{reverse('pedidos:pedido_local')}?cliente={cliente.pk}")
+
+    cliente = _cliente_por_pk(request.POST.get("cliente", ""))
+    if cliente is None:
+        messages.error(request, "Elegí el cliente del pedido.")
+        return redirect("pedidos:pedido_local")
+
+    def con_error(mensaje):
+        messages.error(request, mensaje)
+        return _render_local(request, cliente, valores=request.POST)
+
+    items, tipos = [], {}
+    for p in Producto.objects.filter(activo=True, stock_actual__gt=0):
+        crudo = request.POST.get(f"cant_{p.pk}", "").strip()
+        if not crudo or crudo == "0":
+            continue
+        if not (crudo.isascii() and crudo.isdigit()):
+            return con_error("La cantidad debe ser un número entero.")
+        tipo = request.POST.get(f"tipo_{p.pk}", "")
+        if tipo not in _TIPOS_OFRECIDOS:
+            return con_error("Elegí el tipo de lente de cada armazón.")
+        items.append({"id": p.pk, "cantidad": int(crudo)})
+        tipos[str(p.pk)] = tipo
+    if not items:
+        return con_error("Elegí al menos un armazón.")
+
+    con_receta = Pedido.TipoLente.CON_RECETA.value in tipos.values()
+    receta_data, imagen = None, request.FILES.get("receta_imagen")
+    if con_receta:
+        if request.POST.get("consentimiento_receta") != "on":
+            return con_error("Marcá que el cliente autorizó el uso de su receta.")
+        receta_data, error = _leer_graduacion(request.POST)
+        if not error and imagen is not None:
+            error = _error_imagen_receta(imagen)
+        if error:
+            return con_error(error)
+
+    try:
+        pedido = crear_pedido(
+            usuario=cliente,
+            items=items,
+            tipos=tipos,
+            con_receta=con_receta,
+            receta_data=receta_data,
+            receta_imagen=imagen if con_receta else None,
+            canal=Pedido.Canal.LOCAL,
+            sena_pagada=request.POST.get("sena_pagada") == "on",
+        )
+    except ValueError as exc:
+        return con_error(str(exc))
+    except Exception:
+        return con_error("No se pudo crear el pedido. Intentá de nuevo.")
+    messages.success(request, f"Pedido #{pedido.pk:05d} creado para {cliente.get_full_name()}.")
+    return redirect("pedidos:pedido_detalle", pedido_id=pedido.pk)
+
+
 @rol_requerido("ventas", "gerencia")
 def pedido_detalle(request, pedido_id):
     pedido = get_object_or_404(
@@ -441,18 +517,10 @@ def _render_detalle(request, pedido, valores=None):
     fallaron al validar: se vuelven a mostrar para no tener que cargarlos de nuevo.
     """
     valores = valores or {}
-    ojos = [
-        {
-            "ojo": ojo,
-            "nombre": nombre,
-            "esfera": valores.get(f"esfera_{ojo}", ""),
-            "cilindro": valores.get(f"cilindro_{ojo}", ""),
-            "eje": valores.get(f"eje_{ojo}", ""),
-        }
-        for ojo, nombre in (("od", "Ojo derecho (OD)"), ("oi", "Ojo izquierdo (OI)"))
-    ]
     return render(
-        request, "pedidos/pedido_detalle.html", {"pedido": pedido, "ojos": ojos, "valores": valores}
+        request,
+        "pedidos/pedido_detalle.html",
+        {"pedido": pedido, "ojos": _ojos(valores), "valores": valores},
     )
 
 
@@ -744,9 +812,7 @@ class RegistrarSenaView(APIView):
                 {"error": "La seña ya fue registrada."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        pedido.sena_pagada = True
-        pedido.sena_pagada_en = timezone.now()
-        pedido.save(update_fields=["sena_pagada", "sena_pagada_en"])
+        marcar_sena_pagada(pedido)
         return Response(
             {
                 "ok": True,

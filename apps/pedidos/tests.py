@@ -1457,6 +1457,195 @@ class RecetaEnPapelTest(TestCase):
         self.assertFalse(Receta.objects.filter(usuario=self.cliente).exists())
 
 
+# ── Pedido cargado en el local por Ventas / Gerencia ─────────────────────────
+
+
+class PedidoLocalTest(TestCase):
+    def setUp(self):
+        self.cat = make_categoria()
+        self.prod = make_producto(self.cat, stock=10)
+        self.cliente = make_user("loc_cli@test.com", "cliente")
+        self.ventas = make_user("loc_ven@test.com", "ventas")
+        self.gerencia = make_user("loc_ger@test.com", "gerencia")
+        self.url = reverse("pedidos:pedido_local")
+        self.c = Client()
+
+    def _crear(self, user=None, cliente=None, tipo="neutro", cant="2", **extra):
+        self.c.force_login(user or self.ventas)
+        data = {
+            "cliente": (cliente or self.cliente).pk,
+            f"cant_{self.prod.pk}": cant,
+            f"tipo_{self.prod.pk}": tipo,
+        }
+        data.update(extra)
+        return self.c.post(self.url, data)
+
+    # ── Permisos ─────────────────────────────────────────────────────────
+
+    def test_ventas_y_gerencia_acceden_y_cliente_no(self):
+        for user, esperado in ((self.ventas, 200), (self.gerencia, 200), (self.cliente, 403)):
+            self.c.force_login(user)
+            self.assertEqual(self.c.get(self.url).status_code, esperado, user.rol)
+
+    def test_cliente_no_puede_crear_pedidos_en_el_local(self):
+        r = self._crear(user=self.cliente)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(Pedido.objects.count(), 0)
+
+    def test_boton_en_el_panel_solo_para_ventas_y_gerencia(self):
+        self.c.force_login(self.ventas)
+        self.assertContains(self.c.get(reverse("pedidos:operativo")), "Nuevo pedido en el local")
+        self.c.force_login(self.cliente)
+        self.assertEqual(self.c.get(reverse("pedidos:operativo")).status_code, 403)
+
+    # ── Paso 1: cliente ──────────────────────────────────────────────────
+
+    def test_busca_cliente_por_nombre_y_por_email(self):
+        self.cliente.first_name, self.cliente.last_name = "Marta", "Gómez"
+        self.cliente.save()
+        self.c.force_login(self.ventas)
+        for q in ("marta gómez", "loc_cli@"):
+            self.assertContains(self.c.get(self.url, {"q": q}), "loc_cli@test.com")
+        self.assertNotContains(self.c.get(self.url, {"q": "nadie"}), "loc_cli@test.com")
+
+    def test_la_busqueda_no_devuelve_personal(self):
+        self.c.force_login(self.gerencia)
+        self.assertNotContains(self.c.get(self.url, {"q": "loc_ven"}), "loc_ven@test.com")
+
+    def test_alta_de_cliente_nuevo(self):
+        self.c.force_login(self.ventas)
+        r = self.c.post(
+            self.url,
+            {
+                "accion": "alta",
+                "first_name": "Ana",
+                "last_name": "Pérez",
+                "email": "Ana@Test.com",
+                "telefono": "351 555 0000",
+            },
+        )
+        nuevo = User.objects.get(email="ana@test.com")
+        self.assertRedirects(r, f"{self.url}?cliente={nuevo.pk}")
+        self.assertEqual(nuevo.rol, "cliente")
+        self.assertEqual(nuevo.telefono, "351 555 0000")
+        self.assertFalse(nuevo.has_usable_password())
+
+    def test_alta_con_email_repetido_o_incompleta_no_crea(self):
+        self.c.force_login(self.ventas)
+        r = self.c.post(
+            self.url,
+            {"accion": "alta", "first_name": "X", "last_name": "Y", "email": "LOC_cli@test.com"},
+        )
+        self.assertContains(r, "Ya existe una cuenta con ese correo")
+        self.c.post(self.url, {"accion": "alta", "email": "otro@test.com"})
+        self.assertFalse(User.objects.filter(email="otro@test.com").exists())
+
+    # ── Pedido ───────────────────────────────────────────────────────────
+
+    def test_pedido_para_cliente_existente(self):
+        r = self._crear()
+        pedido = Pedido.objects.get()
+        self.assertRedirects(
+            r, reverse("pedidos:pedido_detalle", kwargs={"pedido_id": pedido.pk})
+        )
+        self.assertEqual(pedido.usuario, self.cliente)
+        self.assertEqual(pedido.estado, Pedido.Estado.PENDIENTE_VALIDACION)
+        self.assertEqual(pedido.total, Decimal("20000"))
+        self.assertEqual(pedido.detalles.get().tipo_lente, "neutro")
+
+    def test_canal_local_guardado_y_web_por_defecto(self):
+        self._crear()
+        self.assertEqual(Pedido.objects.get().canal, Pedido.Canal.LOCAL)
+        web = Pedido.objects.create(usuario=self.cliente, total=Decimal("1"))
+        self.assertEqual(web.canal, Pedido.Canal.WEB)
+
+    def test_descuenta_stock(self):
+        self._crear(cant="3")
+        self.prod.refresh_from_db()
+        self.assertEqual(self.prod.stock_actual, 7)
+
+    def test_sin_stock_suficiente_no_crea_nada(self):
+        r = self._crear(cant="99")
+        self.assertContains(r, "Stock insuficiente")
+        self.assertEqual(Pedido.objects.count(), 0)
+        self.prod.refresh_from_db()
+        self.assertEqual(self.prod.stock_actual, 10)
+
+    def test_exige_tipo_de_lente_y_al_menos_un_armazon(self):
+        self.assertContains(self._crear(tipo=""), "Elegí el tipo de lente")
+        self.assertContains(self._crear(cant="0"), "Elegí al menos un armazón")
+        self.assertEqual(Pedido.objects.count(), 0)
+
+    def test_aviso_de_stock_critico_fuera_de_la_transaccion(self):
+        with patch("apps.pedidos.servicios.notificar_stock_critico") as aviso:
+            self._crear(cant="8")  # queda en 2, por debajo del mínimo (3)
+        aviso.assert_called_once()
+
+    def test_el_pedido_local_sigue_el_flujo_normal(self):
+        self._crear(tipo="con_receta", consentimiento_receta="on", sena_pagada="on", **GRADUACION)
+        pedido = Pedido.objects.get()
+        self.c.force_login(self.ventas)
+        with patch("apps.pedidos.views.notificar_pedido_validado") as aviso:
+            r = self.c.post(reverse("pedido-validar", kwargs={"pk": pedido.pk}))
+        self.assertEqual(r.status_code, 200)
+        aviso.assert_called_once()
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.EN_PROCESO)
+
+    # ── Receta y seña ────────────────────────────────────────────────────
+
+    def test_con_receta_exige_consentimiento(self):
+        r = self._crear(tipo="con_receta")
+        self.assertContains(r, "autorizó el uso de su receta")
+        self.assertEqual(Pedido.objects.count(), 0)
+
+    def test_con_receta_puede_dejarla_pendiente(self):
+        self._crear(tipo="con_receta", consentimiento_receta="on")
+        pedido = Pedido.objects.get()
+        self.assertTrue(pedido.receta_pendiente)
+        self.assertIsNotNone(pedido.consentimiento_receta_en)
+        self.assertFalse(pedido.sena_pagada)
+
+    def test_con_receta_carga_la_graduacion_al_crear(self):
+        self._crear(tipo="con_receta", consentimiento_receta="on", **GRADUACION)
+        pedido = Pedido.objects.get()
+        self.assertFalse(pedido.receta_pendiente)
+        self.assertEqual(pedido.receta.usuario, self.cliente)
+        self.assertEqual(pedido.receta.eje_od, 170)
+
+    def test_graduacion_incompleta_no_crea_y_conserva_lo_cargado(self):
+        r = self._crear(
+            tipo="con_receta", consentimiento_receta="on", esfera_od="-2.50", dnp="64"
+        )
+        self.assertContains(r, "Completá todos los campos")
+        self.assertContains(r, 'value="-2.50"')
+        self.assertEqual(Pedido.objects.count(), 0)
+
+    def test_sena_cobrada_ahora_se_registra_al_crear(self):
+        self._crear(tipo="con_receta", consentimiento_receta="on", sena_pagada="on")
+        pedido = Pedido.objects.get()
+        self.assertTrue(pedido.sena_pagada)
+        self.assertIsNotNone(pedido.sena_pagada_en)
+
+    def test_sena_sin_receta_se_ignora(self):
+        self._crear(sena_pagada="on")
+        self.assertFalse(Pedido.objects.get().sena_pagada)
+
+    # ── Panel ────────────────────────────────────────────────────────────
+
+    def test_panel_y_detalle_muestran_el_canal(self):
+        self._crear()
+        pedido = Pedido.objects.get()
+        web = Pedido.objects.create(usuario=self.cliente, total=Decimal("1"))
+        self.c.force_login(self.ventas)
+        panel = self.c.get(reverse("pedidos:operativo")).content.decode()
+        self.assertEqual(panel.count(">Local</span>"), 1)
+        detalle = self.c.get(reverse("pedidos:pedido_detalle", kwargs={"pedido_id": pedido.pk}))
+        self.assertContains(detalle, "Canal: Local")
+        detalle = self.c.get(reverse("pedidos:pedido_detalle", kwargs={"pedido_id": web.pk}))
+        self.assertContains(detalle, "Canal: Web")
+
+
 # ── Retención y purga de recetas (comando purgar_recetas) ───────────────────
 
 

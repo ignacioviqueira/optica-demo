@@ -291,3 +291,30 @@ class DashboardSinDatosTest(TestCase):
         self.c.force_login(self.gerencia)
         r = self.c.get(reverse("dashboard:index") + "?periodo=todo")
         self.assertIsInstance(r.context["tasa_conversion"], float)
+
+
+class ConversionVTOSoloWebTest(TestCase):
+    def setUp(self):
+        self.gerencia = make_user("conv_g@d.com", "gerencia")
+        cat = make_categoria()
+        self.prod = make_producto(cat)
+        self.web = make_user("conv_web@d.com", "cliente")
+        self.local = make_user("conv_local@d.com", "cliente")
+        for u in (self.web, self.local):
+            EventoVTO.objects.create(usuario=u, producto=self.prod)
+        Pedido.objects.create(usuario=self.web, total=Decimal("15000"))
+        Pedido.objects.create(
+            usuario=self.local, total=Decimal("15000"), canal=Pedido.Canal.LOCAL
+        )
+        self.c = Client()
+        self.c.force_login(self.gerencia)
+
+    def test_conversion_cuenta_solo_pedidos_web(self):
+        r = self.c.get(reverse("dashboard:index") + "?periodo=todo")
+        self.assertEqual(r.context["conversiones_vto"], 1)
+        self.assertEqual(r.context["tasa_conversion"], 50.0)
+
+    def test_el_resto_de_las_metricas_cuenta_los_pedidos_locales(self):
+        r = self.c.get(reverse("dashboard:index") + "?periodo=todo")
+        self.assertEqual(r.context["volumen_pedidos"], 2)
+        self.assertEqual(r.context["ventas_total"], Decimal("30000"))

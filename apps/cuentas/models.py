@@ -29,6 +29,8 @@ class CustomUser(AbstractUser):
 
     email = models.EmailField(unique=True)
     rol = models.CharField(max_length=10, choices=Rol.choices, default=Rol.CLIENTE)
+    # Opcional: se carga al dar de alta a un cliente en el local
+    telefono = models.CharField(max_length=30, blank=True)
 
     # Bloqueo temporal tras intentos fallidos (HU-01): ver cuentas/views.py para la lógica
     failed_login_attempts = models.PositiveSmallIntegerField(default=0)

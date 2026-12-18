@@ -162,8 +162,10 @@ def index(request):
     usuarios_con_vto_count = len(usuarios_con_vto)
     # Conversión VTO: usuarios que probaron el VTO Y después hicieron un pedido
     # en el mismo período. COUNT DISTINCT para no duplicar si compraron varias veces.
+    # Solo cuentan los pedidos web: los cargados en el local no pasaron por el sitio
+    # y distorsionarían la conversión. El resto de las métricas cuenta todos.
     conversiones_vto = (
-        pedidos_activos.filter(usuario_id__in=usuarios_con_vto)
+        pedidos_activos.filter(canal=Pedido.Canal.WEB, usuario_id__in=usuarios_con_vto)
         .order_by()
         .values("usuario_id")
         .distinct()

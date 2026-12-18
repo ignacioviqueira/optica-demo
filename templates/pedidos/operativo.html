@@ -14,11 +14,16 @@
       {% endwith %}
     </p>
   </div>
-  {% if user.rol == "gerencia" %}
-    <span class="badge badge-rol badge-rol-gerencia">Gerencia</span>
-  {% else %}
-    <span class="badge badge-rol badge-rol-ventas">Ventas</span>
-  {% endif %}
+  <div class="d-flex align-items-center gap-3">
+    <a href="{% url 'pedidos:pedido_local' %}" class="btn btn-primary btn-sm fw-semibold">
+      Nuevo pedido en el local
+    </a>
+    {% if user.rol == "gerencia" %}
+      <span class="badge badge-rol badge-rol-gerencia">Gerencia</span>
+    {% else %}
+      <span class="badge badge-rol badge-rol-ventas">Ventas</span>
+    {% endif %}
+  </div>
 </div>
 
 {% if cantidad_demorados %}
@@ -132,6 +137,9 @@
         <tr{% if pedido.demorado %} class="table-warning"{% endif %}>
           <td class="fw-semibold num text-primary">
             #{{ pedido.pk|stringformat:"05d" }}
+            {% if pedido.canal == "local" %}
+            <div><span class="badge bg-secondary" style="font-size:.62rem;">Local</span></div>
+            {% endif %}
           </td>
           <td>
             <div class="fw-medium lh-tight" style="font-size:.875rem;">
