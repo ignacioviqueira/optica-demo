@@ -1350,6 +1350,30 @@ class RecetaEnPapelTest(TestCase):
         r = self.c.get(reverse("pedidos:pedido_detalle", kwargs={"pedido_id": pedido.pk}))
         self.assertNotContains(r, "Receta pendiente:")
 
+    def test_error_de_carga_conserva_los_valores_ingresados(self):
+        pedido = self._pedido_pendiente()
+        r = self._cargar(self.ventas, pedido, eje_od="200", dnp="63.5")
+        self.assertContains(r, "El eje OD debe estar entre 0 y 180")
+        self.assertContains(r, 'value="200"')
+        self.assertContains(r, 'value="63.5"')
+        self.assertContains(r, 'value="-2.25"')  # esfera OI
+        self.assertContains(r, 'value="2025-01-15"')
+        pedido.refresh_from_db()
+        self.assertIsNone(pedido.receta)
+
+    # ── Mensaje de seña del panel ────────────────────────────────────────
+
+    def test_panel_con_sena_y_sin_graduacion_no_dice_que_se_puede_fabricar(self):
+        pedido = self._pedido_pendiente(sena_pagada=True)
+        self.c.force_login(self.ventas)
+        url = reverse("pedidos:pedido_detalle", kwargs={"pedido_id": pedido.pk})
+        r = self.c.get(url)
+        self.assertContains(r, "Seña registrada.")
+        self.assertNotContains(r, "Podés mandar a fabricar")
+        self._cargar(self.ventas, pedido)
+        r = self.c.get(url)
+        self.assertContains(r, "Seña registrada. Podés mandar a fabricar.")
+
     # ── Validación y orden de trabajo ────────────────────────────────────
 
     def test_validar_sin_graduacion_se_bloquea(self):

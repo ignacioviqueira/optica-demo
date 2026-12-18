@@ -110,7 +110,7 @@ MEDIA_ROOT = BASE_DIR / "media"
 RECETAS_RETENCION_MESES = config("RECETAS_RETENCION_MESES", default=12, cast=int)
 
 # Datos del local, que se muestran en el comprobante del pedido (valores de ejemplo).
-OPTICA_DIRECCION = config("OPTICA_DIRECCION", default="Av. Corrientes 1234, CABA")
+OPTICA_DIRECCION = config("OPTICA_DIRECCION", default="Av. Colón 1234, Córdoba")
 OPTICA_HORARIO = config(
     "OPTICA_HORARIO", default="Lunes a viernes de 9 a 19 h · Sábados de 9 a 13 h"
 )

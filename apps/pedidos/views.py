@@ -432,8 +432,28 @@ def pedido_detalle(request, pedido_id):
         Pedido.objects.select_related("usuario", "receta").prefetch_related("detalles__producto"),
         pk=pedido_id,
     )
-    ojos = [("od", "Ojo derecho (OD)"), ("oi", "Ojo izquierdo (OI)")]
-    return render(request, "pedidos/pedido_detalle.html", {"pedido": pedido, "ojos": ojos})
+    return _render_detalle(request, pedido)
+
+
+def _render_detalle(request, pedido, valores=None):
+    """
+    Detalle del pedido. `valores` son los datos del formulario de graduación que
+    fallaron al validar: se vuelven a mostrar para no tener que cargarlos de nuevo.
+    """
+    valores = valores or {}
+    ojos = [
+        {
+            "ojo": ojo,
+            "nombre": nombre,
+            "esfera": valores.get(f"esfera_{ojo}", ""),
+            "cilindro": valores.get(f"cilindro_{ojo}", ""),
+            "eje": valores.get(f"eje_{ojo}", ""),
+        }
+        for ojo, nombre in (("od", "Ojo derecho (OD)"), ("oi", "Ojo izquierdo (OI)"))
+    ]
+    return render(
+        request, "pedidos/pedido_detalle.html", {"pedido": pedido, "ojos": ojos, "valores": valores}
+    )
 
 
 @rol_requerido("ventas", "gerencia")
@@ -460,8 +480,16 @@ def cargar_receta(request, pedido_id):
         if error is None and archivo is not None:
             error = _error_imagen_receta(archivo)
         if error:
+            # Se vuelve a mostrar el detalle (no un redirect) para conservar lo cargado.
+            # La foto no se puede reponer: el navegador no deja rellenar un archivo.
             messages.error(request, error)
-            return destino
+            pedido = get_object_or_404(
+                Pedido.objects.select_related("usuario", "receta").prefetch_related(
+                    "detalles__producto"
+                ),
+                pk=pedido_id,
+            )
+            return _render_detalle(request, pedido, request.POST)
         # La receta queda a nombre del cliente, igual que la cargada en el checkout:
         # la retención la anonimiza por el pedido, sin distinguir quién la cargó.
         pedido.receta = Receta.objects.create(usuario=pedido.usuario, **datos)
