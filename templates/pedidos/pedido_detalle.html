@@ -150,10 +150,72 @@
     </div>
     {% endif %}
 
+    <!-- Carga de la graduación por Ventas (receta en papel) -->
+    {% if pedido.receta_pendiente %}
+    <div class="card border-0 shadow-sm mb-3" id="form-receta">
+      <div class="card-header bg-white fw-semibold">Cargar graduación de la receta</div>
+      <div class="card-body">
+        <form method="post" enctype="multipart/form-data"
+              action="{% url 'pedidos:cargar_receta' pedido.pk %}">
+          {% csrf_token %}
+          {% for ojo, nombre in ojos %}
+          <p class="small fw-semibold text-uppercase mb-2"
+             style="font-size:.7rem;letter-spacing:.06em;color:#64748b;">{{ nombre }}</p>
+          <div class="row g-2 mb-3">
+            <div class="col-4">
+              <label class="form-label small mb-1" for="esfera_{{ ojo }}">Esfera</label>
+              <input type="number" class="form-control form-control-sm"
+                     id="esfera_{{ ojo }}" name="esfera_{{ ojo }}" step="0.25">
+            </div>
+            <div class="col-4">
+              <label class="form-label small mb-1" for="cilindro_{{ ojo }}">Cilindro</label>
+              <input type="number" class="form-control form-control-sm"
+                     id="cilindro_{{ ojo }}" name="cilindro_{{ ojo }}" step="0.25">
+            </div>
+            <div class="col-4">
+              <label class="form-label small mb-1" for="eje_{{ ojo }}">Eje (0–180)</label>
+              <input type="number" class="form-control form-control-sm"
+                     id="eje_{{ ojo }}" name="eje_{{ ojo }}" min="0" max="180" step="1">
+            </div>
+          </div>
+          {% endfor %}
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label class="form-label small mb-1" for="dnp">DNP total (mm)</label>
+              <input type="number" class="form-control form-control-sm"
+                     id="dnp" name="dnp" step="0.5">
+            </div>
+            <div class="col-6">
+              <label class="form-label small mb-1" for="fecha_emision">Fecha de emisión</label>
+              <input type="date" class="form-control form-control-sm"
+                     id="fecha_emision" name="fecha_emision">
+            </div>
+          </div>
+          <label class="form-label small fw-semibold mb-1">
+            Foto de la receta <span class="fw-normal text-muted">(opcional)</span>
+          </label>
+          <input class="form-control form-control-sm mb-1" type="file"
+                 name="receta_imagen" accept=".jpg,.jpeg,.png,.pdf">
+          <div class="form-text mb-3">JPG, PNG o PDF (máx. 5 MB).</div>
+          <button type="submit" class="btn btn-primary btn-sm">Guardar graduación</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+
     <!-- Notas de receta según el tipo de lente de cada armazón -->
     {% if pedido.receta_anonimizada_en %}
     <div class="alert alert-secondary">
       <small>Receta anonimizada por política de retención.</small>
+    </div>
+    {% elif pedido.receta_pendiente %}
+    <div class="alert alert-warning" id="receta-pendiente">
+      <strong>Receta pendiente:</strong>
+      {% if pedido.receta_imagen %}
+        el cliente adjuntó una imagen; cargá la graduación a partir de ella.
+      {% else %}
+        el cliente la trae en papel.
+      {% endif %}
     </div>
     {% elif pedido.requiere_receta and not pedido.receta and not pedido.receta_imagen %}
     <div class="alert alert-warning">
@@ -194,6 +256,12 @@
         {% elif pedido.requiere_sena and pedido.sena_pagada %}
         <div class="alert alert-success py-2 small mb-3">
           ✓ Seña registrada — podés mandar a fabricar.
+        </div>
+        {% endif %}
+
+        {% if pedido.receta_pendiente %}
+        <div class="alert alert-warning py-2 small mb-3">
+          <strong>Graduación pendiente</strong> — cargala para poder mandar a fabricar.
         </div>
         {% endif %}
 

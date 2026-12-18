@@ -85,6 +85,9 @@
             {% if user.rol == "cliente" and pedido.estado == "pendiente_validacion" and pedido.requiere_receta and not pedido.sena_pagada %}
             <div><span class="badge bg-warning text-dark mt-1">Falta pasar por el local</span></div>
             {% endif %}
+            {% if pedido.receta_en_papel %}
+            <div class="text-muted text-xs mt-1">Receta: la trae al local</div>
+            {% endif %}
           </td>
 
           <td class="text-end">

@@ -179,6 +179,25 @@ class Pedido(models.Model):
         return self.TipoLente.CON_RECETA in self.tipos_lente
 
     @property
+    def receta_pendiente(self) -> bool:
+        """
+        Lleva receta y todavía no tiene la graduación cargada (el cliente la trae en
+        papel y la carga Ventas). No aplica a pedidos cerrados ni a recetas ya
+        anonimizadas por la retención.
+        """
+        return (
+            self.requiere_receta
+            and self.receta_id is None
+            and self.receta_anonimizada_en is None
+            and self.estado not in (self.Estado.ENTREGADO, self.Estado.RECHAZADO)
+        )
+
+    @property
+    def receta_en_papel(self) -> bool:
+        """Receta pendiente sin imagen adjunta: la trae al local."""
+        return self.receta_pendiente and not self.receta_imagen
+
+    @property
     def tipo_lente_resumen(self) -> str:
         """Para listados con una sola celda: el tipo, o "Varios" si hay más de uno."""
         tipos = self.tipos_lente

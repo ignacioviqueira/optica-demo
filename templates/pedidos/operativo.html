@@ -150,6 +150,9 @@
             </div>
             {% endif %}
             {% endfor %}
+            {% if pedido.receta_en_papel %}
+            <div class="text-muted text-xs">Receta: la trae al local</div>
+            {% endif %}
             {% if pedido.requiere_sena %}
             {% if pedido.sena_pagada %}
             <span class="badge mt-1"

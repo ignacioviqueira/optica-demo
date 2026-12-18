@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    cargar_receta,
     carrito,
     checkout,
     comprobante,
@@ -22,6 +23,7 @@ urlpatterns = [
     path("<int:pedido_id>/volver-a-comprar/", volver_a_comprar, name="volver_a_comprar"),
     path("operativo/", operativo, name="operativo"),
     path("operativo/<int:pedido_id>/", pedido_detalle, name="pedido_detalle"),
+    path("operativo/<int:pedido_id>/receta/", cargar_receta, name="cargar_receta"),
     path("operativo/<int:pedido_id>/orden-trabajo/", orden_trabajo_pdf, name="orden_trabajo_pdf"),
     path("<int:pedido_id>/receta-imagen/", receta_imagen, name="receta_imagen"),
 ]

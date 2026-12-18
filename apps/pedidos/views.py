@@ -48,6 +48,60 @@ _TIPOS_OFRECIDOS = [
 # Límite de tamaño del archivo de receta adjunto (5 MB)
 _RECETA_MAX_BYTES = 5 * 1024 * 1024
 
+_CAMPOS_RECETA = (
+    "esfera_od", "cilindro_od", "eje_od", "esfera_oi", "cilindro_oi", "eje_oi",
+    "dnp", "fecha_emision",
+)
+
+
+def _leer_graduacion(post):
+    """
+    Lee y valida la graduación del formulario (checkout o carga de Ventas).
+    Devuelve (datos, error): datos es None si no se completó ningún campo.
+    Regla "todo o nada": con un solo campo cargado hay que completar los 8
+    (OD×3 + OI×3 + DNP + fecha), así no quedan recetas parciales que no se pueden fabricar.
+    """
+    rx_raw = {campo: post.get(campo, "").strip() for campo in _CAMPOS_RECETA}
+    rx_filled = [v for v in rx_raw.values() if v]
+    if not rx_filled:
+        return None, None
+    if len(rx_filled) < len(rx_raw):
+        return None, "Completá todos los campos de ambos ojos (OD y OI) o dejálos todos en blanco."
+    try:
+        eje_od = int(rx_raw["eje_od"])
+        if not (0 <= eje_od <= 180):
+            raise ValueError("El eje OD debe estar entre 0 y 180.")
+        eje_oi = int(rx_raw["eje_oi"])
+        if not (0 <= eje_oi <= 180):
+            raise ValueError("El eje OI debe estar entre 0 y 180.")
+        return {
+            "esfera_od": Decimal(rx_raw["esfera_od"]),
+            "cilindro_od": Decimal(rx_raw["cilindro_od"]),
+            "eje_od": eje_od,
+            "esfera_oi": Decimal(rx_raw["esfera_oi"]),
+            "cilindro_oi": Decimal(rx_raw["cilindro_oi"]),
+            "eje_oi": eje_oi,
+            "dnp": Decimal(rx_raw["dnp"]),
+            "fecha_emision": datetime.date.fromisoformat(rx_raw["fecha_emision"]),
+        }, None
+    except (ValueError, InvalidOperation) as exc:
+        return None, f"Datos de receta inválidos: {exc}"
+
+
+def _error_imagen_receta(archivo):
+    """Mensaje de error si el archivo de receta no es válido; None si está bien."""
+    ext = archivo.name.rsplit(".", 1)[-1].lower() if "." in archivo.name else ""
+    if ext not in {"jpg", "jpeg", "png", "pdf"} or archivo.content_type not in {
+        "image/jpeg",
+        "image/png",
+        "application/pdf",
+    }:
+        return "La receta debe ser un archivo JPG, PNG o PDF."
+    if archivo.size > _RECETA_MAX_BYTES:
+        return "El archivo de receta no puede superar los 5 MB."
+    return None
+
+
 class _PreciosCambiaron(Exception):
     """El carrito muestra precios distintos a los actuales: hay que reconfirmar."""
 
@@ -126,65 +180,17 @@ def checkout(request):
                 )
                 return redirect("pedidos:checkout")
 
-            rx_raw = {
-                "esfera_od": request.POST.get("esfera_od", "").strip(),
-                "cilindro_od": request.POST.get("cilindro_od", "").strip(),
-                "eje_od": request.POST.get("eje_od", "").strip(),
-                "esfera_oi": request.POST.get("esfera_oi", "").strip(),
-                "cilindro_oi": request.POST.get("cilindro_oi", "").strip(),
-                "eje_oi": request.POST.get("eje_oi", "").strip(),
-                "dnp": request.POST.get("dnp", "").strip(),
-                "fecha_emision": request.POST.get("fecha_emision", "").strip(),
-            }
-            rx_filled = [v for v in rx_raw.values() if v]
-
-            if not rx_filled and not has_imagen:
-                messages.error(
-                    request, "Con receta: completá los datos de prescripción o adjuntá la imagen."
-                )
+            # La graduación y la imagen son opcionales: el cliente puede llevar la
+            # receta en papel al local y Ventas la carga después.
+            receta_data, error = _leer_graduacion(request.POST)
+            if error:
+                messages.error(request, error)
                 return redirect("pedidos:checkout")
 
-            if rx_filled:
-                # Regla "todo o nada": si se ingresó al menos un campo de receta,
-                # se deben completar los 8 (OD×3 + OI×3 + DNP + fecha).
-                # Evita recetas con datos parciales que luego no se pueden fabricar.
-                if len(rx_filled) < len(rx_raw):
-                    messages.error(
-                        request,
-                        "Completá todos los campos de ambos ojos (OD y OI) o dejálos todos en blanco.",
-                    )
-                    return redirect("pedidos:checkout")
-                try:
-                    eje_od = int(rx_raw["eje_od"])
-                    if not (0 <= eje_od <= 180):
-                        raise ValueError("El eje OD debe estar entre 0 y 180.")
-                    eje_oi = int(rx_raw["eje_oi"])
-                    if not (0 <= eje_oi <= 180):
-                        raise ValueError("El eje OI debe estar entre 0 y 180.")
-                    receta_data = {
-                        "esfera_od": Decimal(rx_raw["esfera_od"]),
-                        "cilindro_od": Decimal(rx_raw["cilindro_od"]),
-                        "eje_od": eje_od,
-                        "esfera_oi": Decimal(rx_raw["esfera_oi"]),
-                        "cilindro_oi": Decimal(rx_raw["cilindro_oi"]),
-                        "eje_oi": eje_oi,
-                        "dnp": Decimal(rx_raw["dnp"]),
-                        "fecha_emision": datetime.date.fromisoformat(rx_raw["fecha_emision"]),
-                    }
-                except (ValueError, InvalidOperation) as exc:
-                    messages.error(request, f"Datos de receta inválidos: {exc}")
-                    return redirect("pedidos:checkout")
-
             if has_imagen:
-                archivo = request.FILES["receta_imagen"]
-                ext = archivo.name.rsplit(".", 1)[-1].lower() if "." in archivo.name else ""
-                tipos_ok = {"image/jpeg", "image/png", "application/pdf"}
-                exts_ok = {"jpg", "jpeg", "png", "pdf"}
-                if ext not in exts_ok or archivo.content_type not in tipos_ok:
-                    messages.error(request, "La receta debe ser un archivo JPG, PNG o PDF.")
-                    return redirect("pedidos:checkout")
-                if archivo.size > _RECETA_MAX_BYTES:
-                    messages.error(request, "El archivo de receta no puede superar los 5 MB.")
+                error = _error_imagen_receta(request.FILES["receta_imagen"])
+                if error:
+                    messages.error(request, error)
                     return redirect("pedidos:checkout")
 
         validated = []
@@ -426,7 +432,50 @@ def pedido_detalle(request, pedido_id):
         Pedido.objects.select_related("usuario", "receta").prefetch_related("detalles__producto"),
         pk=pedido_id,
     )
-    return render(request, "pedidos/pedido_detalle.html", {"pedido": pedido})
+    ojos = [("od", "Ojo derecho (OD)"), ("oi", "Ojo izquierdo (OI)")]
+    return render(request, "pedidos/pedido_detalle.html", {"pedido": pedido, "ojos": ojos})
+
+
+@rol_requerido("ventas", "gerencia")
+@require_POST
+def cargar_receta(request, pedido_id):
+    """
+    POST /pedidos/operativo/<id>/receta/
+    Ventas (o Gerencia) carga la graduación de un pedido con receta pendiente: el
+    cliente la trajo en papel al local. Mismos campos y validaciones que el checkout;
+    la foto de la receta física es opcional.
+    """
+    destino = redirect("pedidos:pedido_detalle", pedido_id=pedido_id)
+    with transaction.atomic():
+        pedido = get_object_or_404(
+            Pedido.objects.select_for_update().prefetch_related("detalles"), pk=pedido_id
+        )
+        if not pedido.receta_pendiente:
+            messages.error(request, "Este pedido no tiene una receta pendiente de cargar.")
+            return destino
+        datos, error = _leer_graduacion(request.POST)
+        if error is None and datos is None:
+            error = "Completá la graduación de la receta."
+        archivo = request.FILES.get("receta_imagen")
+        if error is None and archivo is not None:
+            error = _error_imagen_receta(archivo)
+        if error:
+            messages.error(request, error)
+            return destino
+        # La receta queda a nombre del cliente, igual que la cargada en el checkout:
+        # la retención la anonimiza por el pedido, sin distinguir quién la cargó.
+        pedido.receta = Receta.objects.create(usuario=pedido.usuario, **datos)
+        campos = ["receta"]
+        if archivo is not None:
+            # La imagen anterior es un dato de salud: no puede quedar huérfana en disco,
+            # porque la purga solo borra la que está asignada al pedido.
+            if pedido.receta_imagen:
+                pedido.receta_imagen.delete(save=False)
+            pedido.receta_imagen = archivo
+            campos.append("receta_imagen")
+        pedido.save(update_fields=campos)
+    messages.success(request, "Graduación de la receta cargada.")
+    return destino
 
 
 @rol_requerido("gerencia")
@@ -442,6 +491,7 @@ def orden_trabajo_pdf(request, pedido_id):
     )
     # En un pedido purgado (entregado o rechazado) los datos ya no están y no se piden:
     # la orden se emite con el aviso de anonimización
+    # Sin graduación cargada (receta pendiente) no hay datos: todos figuran como faltantes
     faltan = [] if pedido.receta_anonimizada_en else pedido.datos_receta_faltantes
     if faltan:
         messages.error(
@@ -516,6 +566,11 @@ class ValidarPedidoView(APIView):
             if pedido.requiere_sena and not pedido.sena_pagada:
                 return Response(
                     {"error": "Registrá la seña en efectivo para poder mandar a fabricar."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if pedido.receta_pendiente:
+                return Response(
+                    {"error": "Cargá la graduación de la receta antes de mandar a fabricar."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             pedido.estado = Pedido.Estado.EN_PROCESO

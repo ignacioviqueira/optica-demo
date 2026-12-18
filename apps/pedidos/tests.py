@@ -707,6 +707,14 @@ class TransicionesPedidoAPITest(TestCase):
 
     def test_validar_con_receta_con_sena_ok(self):
         poner_lente(self.pedido, Pedido.TipoLente.CON_RECETA)
+        self.pedido.receta = Receta.objects.create(
+            usuario=self.cliente,
+            esfera_od=Decimal("-2.00"),
+            cilindro_od=Decimal("-0.50"),
+            eje_od=90,
+            dnp=Decimal("62.00"),
+            fecha_emision=datetime.date(2025, 1, 1),
+        )
         self.pedido.sena_pagada = True
         self.pedido.save()
         r = self._post(self.ventas, "validar", self.pedido.pk)
@@ -1185,6 +1193,244 @@ class ProximoPasoTest(TestCase):
         )
         r = self.c.get(reverse("pedidos:historial"))
         self.assertNotContains(r, "Falta pasar por el local")
+
+
+# ── Receta opcional: la trae en papel y Ventas carga la graduación ───────────
+
+GRADUACION = {
+    "esfera_od": "-2.50",
+    "cilindro_od": "-0.75",
+    "eje_od": "170",
+    "esfera_oi": "-2.25",
+    "cilindro_oi": "-0.50",
+    "eje_oi": "175",
+    "dnp": "64",
+    "fecha_emision": "2025-01-15",
+}
+
+
+class RecetaEnPapelTest(TestCase):
+    def setUp(self):
+        self.cat = make_categoria()
+        self.prod = make_producto(self.cat, stock=10)
+        self.cliente = make_user("papel_cli@test.com", "cliente")
+        self.ventas = make_user("papel_ven@test.com", "ventas")
+        self.gerencia = make_user("papel_ger@test.com", "gerencia")
+        self.c = Client()
+
+    def _checkout(self, **extra):
+        self.c.force_login(self.cliente)
+        data = {
+            "carrito_json": json.dumps(
+                [{"id": self.prod.pk, "nombre": "Prod Test", "precio": "10000", "cantidad": 1}]
+            ),
+            f"tipo_lente_{self.prod.pk}": "con_receta",
+        }
+        data.update(extra)
+        return self.c.post(reverse("pedidos:checkout"), data)
+
+    def _pedido_pendiente(self, **campos):
+        return make_pedido(
+            Pedido.TipoLente.CON_RECETA,
+            usuario=self.cliente,
+            total=Decimal("10000"),
+            consentimiento_receta_en=timezone.now(),
+            **campos,
+        )
+
+    def _cargar(self, user, pedido, **extra):
+        self.c.force_login(user)
+        return self.c.post(
+            reverse("pedidos:cargar_receta", kwargs={"pedido_id": pedido.pk}),
+            {**GRADUACION, **extra},
+        )
+
+    def _validar(self, pedido):
+        self.c.force_login(self.ventas)
+        return self.c.post(
+            reverse("pedido-validar", kwargs={"pk": pedido.pk}),
+            json.dumps({}),
+            content_type="application/json",
+        )
+
+    # ── Checkout ─────────────────────────────────────────────────────────
+
+    def test_checkout_ofrece_llevar_la_receta_en_papel(self):
+        self.c.force_login(self.cliente)
+        r = self.c.get(reverse("pedidos:checkout"))
+        self.assertContains(r, "Llevo la receta en papel al local")
+
+    def test_checkout_con_receta_sin_datos_crea_pedido_pendiente(self):
+        r = self._checkout(consentimiento_receta="on")
+        self.assertEqual(r.status_code, 302)
+        pedido = Pedido.objects.get(usuario=self.cliente)
+        self.assertIsNone(pedido.receta)
+        self.assertFalse(pedido.receta_imagen)
+        self.assertIsNotNone(pedido.consentimiento_receta_en)
+        self.assertTrue(pedido.receta_pendiente)
+        self.assertTrue(pedido.receta_en_papel)
+
+    def test_checkout_con_receta_sin_datos_exige_consentimiento(self):
+        r = self._checkout()
+        self.assertRedirects(r, reverse("pedidos:checkout"))
+        self.assertEqual(Pedido.objects.filter(usuario=self.cliente).count(), 0)
+
+    def test_checkout_con_datos_parciales_sigue_siendo_todo_o_nada(self):
+        r = self._checkout(consentimiento_receta="on", esfera_od="-2.50")
+        self.assertRedirects(r, reverse("pedidos:checkout"))
+        self.assertEqual(Pedido.objects.filter(usuario=self.cliente).count(), 0)
+
+    def test_checkout_con_datos_completos_no_queda_pendiente(self):
+        self._checkout(consentimiento_receta="on", **GRADUACION)
+        pedido = Pedido.objects.get(usuario=self.cliente)
+        self.assertIsNotNone(pedido.receta)
+        self.assertFalse(pedido.receta_pendiente)
+
+    # ── Carga por Ventas ─────────────────────────────────────────────────
+
+    def test_ventas_carga_la_graduacion(self):
+        pedido = self._pedido_pendiente()
+        r = self._cargar(self.ventas, pedido)
+        self.assertRedirects(r, reverse("pedidos:pedido_detalle", kwargs={"pedido_id": pedido.pk}))
+        pedido = Pedido.objects.get(pk=pedido.pk)
+        self.assertEqual(pedido.receta.esfera_od, Decimal("-2.50"))
+        self.assertEqual(pedido.receta.eje_oi, 175)
+        self.assertEqual(pedido.receta.usuario, self.cliente)
+        self.assertFalse(pedido.receta_pendiente)
+
+    def test_ventas_puede_adjuntar_la_foto_de_la_receta(self):
+        pedido = self._pedido_pendiente()
+        self._cargar(self.ventas, pedido, receta_imagen=make_png_file())
+        pedido.refresh_from_db()
+        self.assertTrue(pedido.receta_imagen)
+        self.assertIsNotNone(pedido.receta)
+
+    def test_foto_nueva_borra_la_anterior_del_disco(self):
+        pedido = self._pedido_pendiente(receta_imagen=make_png_file("vieja.png"))
+        vieja = pedido.receta_imagen.path
+        self.assertTrue(os.path.exists(vieja))
+        self._cargar(self.ventas, pedido, receta_imagen=make_png_file("nueva.png"))
+        pedido.refresh_from_db()
+        self.assertFalse(os.path.exists(vieja))
+        self.assertTrue(os.path.exists(pedido.receta_imagen.path))
+        pedido.receta_imagen.delete(save=False)
+
+    def test_carga_rechaza_datos_incompletos_o_invalidos(self):
+        pedido = self._pedido_pendiente()
+        for extra in ({"dnp": ""}, {"eje_od": "200"}, {"eje_oi": "-1"}):
+            self._cargar(self.ventas, pedido, **extra)
+        self.c.force_login(self.ventas)
+        self.c.post(reverse("pedidos:cargar_receta", kwargs={"pedido_id": pedido.pk}), {})
+        pedido.refresh_from_db()
+        self.assertIsNone(pedido.receta)
+        self.assertTrue(pedido.receta_pendiente)
+
+    def test_cliente_no_puede_cargar_la_graduacion(self):
+        pedido = self._pedido_pendiente()
+        self._cargar(self.cliente, pedido)
+        pedido.refresh_from_db()
+        self.assertIsNone(pedido.receta)
+
+    def test_no_se_carga_dos_veces(self):
+        pedido = self._pedido_pendiente()
+        self._cargar(self.ventas, pedido)
+        self._cargar(self.ventas, pedido, esfera_od="-9.00")
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.receta.esfera_od, Decimal("-2.50"))
+        self.assertEqual(Receta.objects.count(), 1)
+
+    def test_detalle_muestra_aviso_y_formulario(self):
+        pedido = self._pedido_pendiente()
+        self.c.force_login(self.ventas)
+        r = self.c.get(reverse("pedidos:pedido_detalle", kwargs={"pedido_id": pedido.pk}))
+        self.assertContains(r, "Receta pendiente:")
+        self.assertContains(r, "el cliente la trae en papel")
+        self.assertContains(r, reverse("pedidos:cargar_receta", kwargs={"pedido_id": pedido.pk}))
+        self._cargar(self.ventas, pedido)
+        r = self.c.get(reverse("pedidos:pedido_detalle", kwargs={"pedido_id": pedido.pk}))
+        self.assertNotContains(r, "Receta pendiente:")
+
+    # ── Validación y orden de trabajo ────────────────────────────────────
+
+    def test_validar_sin_graduacion_se_bloquea(self):
+        pedido = self._pedido_pendiente(sena_pagada=True)
+        r = self._validar(pedido)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(
+            r.json()["error"], "Cargá la graduación de la receta antes de mandar a fabricar."
+        )
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.PENDIENTE_VALIDACION)
+
+    def test_validar_con_graduacion_y_sena_pasa_a_en_proceso(self):
+        pedido = self._pedido_pendiente(sena_pagada=True)
+        self._cargar(self.ventas, pedido)
+        r = self._validar(pedido)
+        self.assertEqual(r.status_code, 200)
+        pedido.refresh_from_db()
+        self.assertEqual(pedido.estado, Pedido.Estado.EN_PROCESO)
+
+    def test_validar_con_graduacion_sin_sena_sigue_bloqueado(self):
+        pedido = self._pedido_pendiente()
+        self._cargar(self.ventas, pedido)
+        self.assertEqual(self._validar(pedido).status_code, 400)
+
+    def test_orden_de_trabajo_no_se_genera_sin_graduacion(self):
+        pedido = self._pedido_pendiente(estado=Pedido.Estado.EN_PROCESO)
+        self.c.force_login(self.gerencia)
+        r = self.c.get(reverse("pedidos:orden_trabajo_pdf", kwargs={"pedido_id": pedido.pk}))
+        self.assertRedirects(
+            r,
+            reverse("pedidos:pedido_detalle", kwargs={"pedido_id": pedido.pk}),
+            fetch_redirect_response=False,
+        )
+
+    # ── Lo que ve el cliente ─────────────────────────────────────────────
+
+    def test_comprobante_con_sena_pagada_y_receta_pendiente_sigue_mostrando_el_recuadro(self):
+        pedido = self._pedido_pendiente(sena_pagada=True)
+        self.c.force_login(self.cliente)
+        r = self.c.get(reverse("pedidos:comprobante", kwargs={"pedido_id": pedido.pk}))
+        self.assertContains(r, "Próximo paso: acercate al local")
+        self.assertContains(r, "Traé tu receta en papel para que podamos mandar a fabricar")
+        self.assertNotContains(r, "aboná la seña")
+        self.assertContains(r, "Receta: la trae al local")
+
+    def test_comprobante_sin_receta_pendiente_y_con_sena_pagada_no_muestra_el_recuadro(self):
+        pedido = self._pedido_pendiente(sena_pagada=True)
+        self._cargar(self.ventas, pedido)
+        self.c.force_login(self.cliente)
+        r = self.c.get(reverse("pedidos:comprobante", kwargs={"pedido_id": pedido.pk}))
+        self.assertNotContains(r, "Próximo paso: acercate al local")
+        self.assertNotContains(r, "Receta: la trae al local")
+
+    def test_historial_y_panel_muestran_que_la_trae_al_local(self):
+        pedido = self._pedido_pendiente()
+        self.c.force_login(self.cliente)
+        self.assertContains(self.c.get(reverse("pedidos:historial")), "Receta: la trae al local")
+        self.c.force_login(self.ventas)
+        self.assertContains(self.c.get(reverse("pedidos:operativo")), "Receta: la trae al local")
+        self._cargar(self.ventas, pedido)
+        self.assertNotContains(self.c.get(reverse("pedidos:operativo")), "Receta: la trae al local")
+
+    # ── Retención ────────────────────────────────────────────────────────
+
+    def test_la_purga_anonimiza_la_receta_cargada_por_ventas(self):
+        from .retencion import purgar_recetas_vencidas
+
+        pedido = self._pedido_pendiente(sena_pagada=True)
+        self._cargar(self.ventas, pedido, receta_imagen=make_png_file())
+        Pedido.objects.filter(pk=pedido.pk).update(
+            estado=Pedido.Estado.ENTREGADO,
+            finalizado_en=timezone.now() - datetime.timedelta(days=400),
+        )
+        self.assertEqual(purgar_recetas_vencidas(), 1)
+        pedido.refresh_from_db()
+        self.assertIsNone(pedido.receta)
+        self.assertFalse(pedido.receta_imagen)
+        self.assertIsNotNone(pedido.receta_anonimizada_en)
+        self.assertFalse(pedido.receta_pendiente)
+        self.assertFalse(Receta.objects.filter(usuario=self.cliente).exists())
 
 
 # ── Retención y purga de recetas (comando purgar_recetas) ───────────────────

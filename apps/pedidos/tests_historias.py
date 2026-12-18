@@ -556,6 +556,9 @@ class TipoDeLentePorArmazonTest(Base):
         self.assertEqual(validar(con), 400)
         con.sena_pagada = True
         con.save()
+        self.assertEqual(validar(con), 400)  # con seña, pero sin la graduación cargada
+        con.receta = self.receta()
+        con.save()
         self.assertEqual(validar(con), 200)
 
     def test_checkout_con_dos_tipos_guarda_cada_renglon_y_una_sola_receta(self):

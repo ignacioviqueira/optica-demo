@@ -18,17 +18,19 @@
       {% endif %}
     </div>
 
-    {% if pedido.estado == "pendiente_validacion" and not pedido.sena_pagada %}
+    {% if pedido.receta_pendiente or pedido.estado == "pendiente_validacion" and not pedido.sena_pagada %}
     <!-- Próximo paso: lo primero que ve el cliente -->
     <div class="alert alert-warning border-warning border-2 shadow-sm d-flex gap-3 mb-4" role="alert"
          id="proximo-paso">
       <div class="fs-1 lh-1" aria-hidden="true">&#128205;</div>
       <div>
         <h5 class="alert-heading fw-bold mb-2">Próximo paso: acercate al local</h5>
-        {% if pedido.requiere_sena %}
+        {% if pedido.requiere_sena and not pedido.sena_pagada %}
         <p class="mb-2">Traé tu receta en papel y aboná la seña de ${{ pedido.sena_monto|precio_ar }} en
           efectivo para que empecemos a fabricar tus lentes. El saldo de ${{ pedido.saldo|precio_ar }}
           se paga al retirar.</p>
+        {% elif pedido.receta_pendiente %}
+        <p class="mb-2">Traé tu receta en papel para que podamos mandar a fabricar tus lentes.</p>
         {% else %}
         <p class="mb-2">Tu armazón queda reservado. Te avisamos por correo cuando esté listo; el pago
           es en el local al retirarlo.</p>
@@ -199,9 +201,13 @@
           <div class="alert alert-light border py-2 mt-2 small text-muted">
             Receta anonimizada por política de retención.
           </div>
+          {% elif pedido.receta_pendiente %}
+          <div class="alert alert-warning py-2 mt-2 small">
+            Receta: la trae al local.
+          </div>
           {% else %}
           <div class="alert alert-warning py-2 mt-2 small">
-            Receta no adjuntada — traé la receta en papel al local.
+            Receta no adjuntada.
           </div>
           {% endif %}
         {% endif %}
