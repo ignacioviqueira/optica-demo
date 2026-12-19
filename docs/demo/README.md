@@ -95,7 +95,10 @@ vez por URL, y dibuja solo ese recorte. Así el tamaño y el centro no dependen 
 márgenes transparentes de cada archivo (algunos modelos tenían un 31–42 % de margen arriba).
 
 - **Tamaño:** `K = 2.4` se aplica al ancho **visible** del armazón (ancho = IPD × K).
-- **Altura:** el centro del recorte (`CENTRO_VIDRIOS = 0.5`) se alinea con el centro de los ojos.
+- **Altura:** el centro del recorte (`CENTRO_VIDRIOS = 0.5`) se alinea con el centro de los ojos y
+  se baja por defecto `DESPLAZAMIENTO_Y_IPD = 0.06` × IPD, igual para todos los modelos. Sale de que,
+  en la foto de calibración (IPD 134,6 px), el armazón quedaba bien bajándolo 8 px con el slider
+  Vertical: 8 / 134,6 = 0,059. El slider Vertical sigue arrancando en 0.
 - **Escala:** el slider va de 0.7 a 1.3 (paso 0.01), con 1.00× en el medio.
 
 `medir_armazones.py` mide, sin navegador, el IPD y el ancho de rostro detectados en cada foto
@@ -115,7 +118,8 @@ Resultado (ancho del armazón / ancho de rostro Haar): antes 0,72–0,94 (media 
 
 `docs/demo/foto-calibracion.jpeg` es una foto personal usada para calibrar: está en `.gitignore`
 y no se sube. La posición vertical se verificó a ojo, superponiendo el armazón con la fórmula
-del navegador sobre las fotos, con Boss 1313, Pitchman R, RX7047 y RX6335 y con Carrera 8868,
+del navegador (con el desplazamiento por defecto) sobre las cuatro fotos, con Boss 1313, Pitchman R,
+RX7047, RX6335 y RX5228, y antes con Carrera 8868,
 Wayfarer, Holbrook y Persol 3007.
 
 La función de recorte vive en el navegador (JS) y el proyecto no tiene un runner de JS; su réplica

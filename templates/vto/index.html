@@ -591,6 +591,11 @@ const K = 2.4;
 // centro de los cristales, que se alinea con el centro de los ojos. 0.5 = centro del
 // recuadro; verificado a ojo con los cuatro modelos que quedaban bajos y con otros cuatro.
 const CENTRO_VIDRIOS = 0.5;
+// Corrección vertical por defecto, hacia abajo y en proporción al IPD: con CENTRO_VIDRIOS
+// en 0.5 el armazón quedaba un poco alto. En la foto de calibración (IPD 134,6 px) bajarlo
+// 8 px lo dejaba bien: 8 / 134,6 = 0,059, redondeado a 0,06 (≈ 8 px ahí). Es la misma
+// para todos los modelos y es independiente del slider Vertical, que sigue arrancando en 0.
+const DESPLAZAMIENTO_Y_IPD = 0.06;
 // Alfa por encima del cual un píxel cuenta como parte del armazón
 const UMBRAL_ALFA = 20;
 
@@ -843,7 +848,7 @@ function drawOverlay(ctx) {
   const fh = fw  * (frameImg.height / frameImg.width);
 
   const cx = (leftEye.x + rightEye.x) / 2 + adjX;
-  const cy = (leftEye.y + rightEye.y) / 2 + adjY;
+  const cy = (leftEye.y + rightEye.y) / 2 + DESPLAZAMIENTO_Y_IPD * ipd + adjY;
 
   ctx.save();
   ctx.translate(cx, cy);

@@ -11,7 +11,8 @@ Uso (dentro del contenedor, ver docs/demo/README.md):
 
 --antes calcula lo que dibujaba la versión anterior (K sobre el ancho TOTAL de la imagen,
 centro de la imagen 10 % de su alto por debajo de los ojos). Sin --antes calcula lo que
-dibuja la actual (K sobre el ancho VISIBLE, centro del recuadro a CENTRO_VIDRIOS de su alto).
+dibuja la actual (K sobre el ancho VISIBLE, centro del recuadro a CENTRO_VIDRIOS de su alto y
+bajado DESPLAZAMIENTO_Y_IPD × IPD).
 """
 import argparse
 import glob
@@ -29,6 +30,9 @@ UMBRAL_ALFA = 20
 # Posición vertical del centro de los cristales dentro del recuadro, desde arriba
 # (debe coincidir con CENTRO_VIDRIOS de templates/vto/index.html)
 CENTRO_VIDRIOS = 0.50
+# Corrección vertical por defecto, hacia abajo, en fracción del IPD (debe coincidir con
+# DESPLAZAMIENTO_Y_IPD de templates/vto/index.html)
+DESPLAZAMIENTO_Y_IPD = 0.06
 MODELOS_BAJOS = ("hugoboss_1040", "oakley_pitchman", "rayban_rx7047", "rayban_rx6335")
 
 
@@ -56,7 +60,10 @@ def medir(foto, frames, k, antes):
             desfase = (centro_recuadro - 0.40) * (h / w) / visible
         else:
             ancho_visible = ipd * k
-            desfase = 0.5 - CENTRO_VIDRIOS  # por construcción, ya no depende del PNG
+            # Por construcción ya no depende del PNG: solo la corrección por defecto, que baja
+            # el armazón DESPLAZAMIENTO_Y_IPD × IPD (el centro del recuadro queda un poco por
+            # debajo del centro de los ojos)
+            desfase = (0.5 - CENTRO_VIDRIOS) + DESPLAZAMIENTO_Y_IPD * ipd / ancho_visible
         filas.append(
             {
                 "modelo": os.path.basename(path).replace("_opt_vto.png", "").replace("_vto.png", ""),

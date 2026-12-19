@@ -359,6 +359,16 @@ class PantallaVTOTest(TestCase):
         self.assertAlmostEqual((minimo + maximo) / 2, valor)
         self.assertEqual(valor, 1.0)
 
+    def test_la_correccion_vertical_por_defecto_baja_el_armazon_y_el_slider_arranca_en_0(self):
+        self.assertIn("const DESPLAZAMIENTO_Y_IPD = 0.06;", self.html)
+        self.assertIn(
+            "const cy = (leftEye.y + rightEye.y) / 2 + DESPLAZAMIENTO_Y_IPD * ipd + adjY;", self.html
+        )
+        tag = re.search(r'<input id="adj-y"[^>]*>', self.html, re.S).group(0)
+        self.assertIn('value="0"', tag)
+        # "Restablecer" vuelve a 0: la corrección por defecto no depende del slider
+        self.assertIn("document.getElementById('adj-y').value     = 0;", self.html)
+
     def test_el_dibujo_usa_el_recorte_y_el_centro_de_los_vidrios(self):
         self.assertIn("function recuadroConContenido(", self.html)
         self.assertIn("recortarArmazon(img, arm.frameUrl)", self.html)
