@@ -1,4 +1,5 @@
 import math
+import re
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -8,7 +9,12 @@ from django.urls import reverse
 from apps.inventario.models import Categoria, Producto
 
 from .models import EventoVTO
-from .vto_math import calcular_ancho_frame, calcular_angulo_ocular, calcular_ipd_px
+from .vto_math import (
+    calcular_ancho_frame,
+    calcular_angulo_ocular,
+    calcular_ipd_px,
+    recuadro_con_contenido,
+)
 
 User = get_user_model()
 
@@ -302,6 +308,62 @@ class FormatoDeFotoTest(TestCase):
         self.assertIn("['image/jpeg', 'image/png'].includes(file.type)", self.html)
         self.assertIn("Formato no compatible: subí una foto JPG o PNG.", self.html)
         self.assertEqual(self.html.count("handleFile(file);"), 2)  # selector y arrastre
+
+
+# ── Recorte del armazón y slider de escala ───────────────────────────────────
+
+
+class RecorteDelArmazonTest(TestCase):
+    def test_recuadro_ignora_los_margenes_transparentes(self):
+        # 6×4: armazón en columnas 1–4 y filas 2–3, rodeado de transparencia
+        alfa = [
+            [0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0],
+            [0, 255, 255, 255, 255, 0],
+            [0, 255, 0, 0, 255, 0],
+        ]
+        self.assertEqual(recuadro_con_contenido(alfa, 6, 4), (1, 2, 4, 2))
+
+    def test_armazon_sin_margenes_ocupa_toda_la_imagen(self):
+        alfa = [[255] * 5 for _ in range(3)]
+        self.assertEqual(recuadro_con_contenido(alfa, 5, 3), (0, 0, 5, 3))
+
+    def test_el_umbral_descarta_alfa_bajo(self):
+        alfa = [[10, 10, 10], [10, 200, 10], [10, 10, 10]]  # 10 ≤ 20: no cuenta
+        self.assertEqual(recuadro_con_contenido(alfa, 3, 3), (1, 1, 1, 1))
+        self.assertEqual(recuadro_con_contenido([[20, 20], [20, 20]], 2, 2), None)
+
+    def test_imagen_sin_contenido_devuelve_none(self):
+        self.assertIsNone(recuadro_con_contenido([[0, 0], [0, 0]], 2, 2))
+
+    def test_armazon_corrido_hacia_abajo_se_recorta_a_su_altura_real(self):
+        # Como Boss 1313: margen superior grande, inferior chico → el recorte lo ignora
+        alfa = [[0] * 8 for _ in range(10)]
+        for y in (7, 8):
+            alfa[y] = [0, 255, 255, 255, 255, 255, 255, 0]
+        x, y, w, h = recuadro_con_contenido(alfa, 8, 10)
+        self.assertEqual((y, h), (7, 2))
+        self.assertEqual(w, 6)
+
+
+class PantallaVTOTest(TestCase):
+    def setUp(self):
+        self.client.force_login(make_user("pantalla_vto@test.com", "cliente"))
+        self.html = self.client.get(reverse("vto:index")).content.decode()
+
+    def test_slider_de_escala_arranca_en_el_medio(self):
+        tag = re.search(r'<input id="adj-scale"[^>]*>', self.html, re.S).group(0)
+        minimo, maximo, valor = (
+            float(re.search(rf'{a}="([\d.]+)"', tag).group(1)) for a in ("min", "max", "value")
+        )
+        self.assertAlmostEqual((minimo + maximo) / 2, valor)
+        self.assertEqual(valor, 1.0)
+
+    def test_el_dibujo_usa_el_recorte_y_el_centro_de_los_vidrios(self):
+        self.assertIn("function recuadroConContenido(", self.html)
+        self.assertIn("recortarArmazon(img, arm.frameUrl)", self.html)
+        self.assertIn("-fh * CENTRO_VIDRIOS", self.html)
+        self.assertNotIn("naturalHeight / frameImg.naturalWidth", self.html)
 
 
 # ── Vista HTML /vto/ ──────────────────────────────────────────────────────────

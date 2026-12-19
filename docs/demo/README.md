@@ -86,3 +86,38 @@ tabla y la del [guion](../GUION_DEMO.md):
 ```bash
 docker compose run --rm web python docs/demo/generar_receta_ejemplo.py
 ```
+
+### Calibración del armazón (tamaño y altura)
+
+El navegador recorta cada PNG de `static/productos/*_vto.png` a su recuadro con contenido
+(píxeles con alfa > 20, `recuadroConContenido()` en `templates/vto/index.html`), una sola
+vez por URL, y dibuja solo ese recorte. Así el tamaño y el centro no dependen de los
+márgenes transparentes de cada archivo (algunos modelos tenían un 31–42 % de margen arriba).
+
+- **Tamaño:** `K = 2.4` se aplica al ancho **visible** del armazón (ancho = IPD × K).
+- **Altura:** el centro del recorte (`CENTRO_VIDRIOS = 0.5`) se alinea con el centro de los ojos.
+- **Escala:** el slider va de 0.7 a 1.3 (paso 0.01), con 1.00× en el medio.
+
+`medir_armazones.py` mide, sin navegador, el IPD y el ancho de rostro detectados en cada foto
+y cuánto del rostro ocupa cada armazón. `--antes` reproduce el cálculo anterior (K = 2.1 sobre
+el ancho total de la imagen) para comparar:
+
+```bash
+docker compose run --rm --no-deps --entrypoint "" web bash -c "
+  pip install --quiet 'opencv-python-headless==4.10.0.84' numpy
+  python docs/demo/medir_armazones.py docs/demo/foto-rostro-1.jpg docs/demo/foto-rostro-2.jpg docs/demo/foto-rostro-3.jpg
+"
+```
+
+Resultado (ancho del armazón / ancho de rostro Haar): antes 0,72–0,94 (media 0,84); ahora 0,98 /
+1,08 / 1,01 en las tres fotos de stock y 0,92 en la de calibración (la IPD es entre el 38 % y el
+45 % del rostro según la foto, así que ningún K deja las cuatro dentro de 0,95–1,05).
+
+`docs/demo/foto-calibracion.jpeg` es una foto personal usada para calibrar: está en `.gitignore`
+y no se sube. La posición vertical se verificó a ojo, superponiendo el armazón con la fórmula
+del navegador sobre las fotos, con Boss 1313, Pitchman R, RX7047 y RX6335 y con Carrera 8868,
+Wayfarer, Holbrook y Persol 3007.
+
+La función de recorte vive en el navegador (JS) y el proyecto no tiene un runner de JS; su réplica
+pura en Python, `recuadro_con_contenido()` de `apps/vto/vto_math.py`, tiene tests en
+`apps/vto/tests.py` (`RecorteDelArmazonTest`).

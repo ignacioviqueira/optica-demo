@@ -11,7 +11,9 @@ import cv2
 FACE_XML = "/app/static/vto/cascades/haarcascade_frontalface_default.xml"
 EYE_XML = "/app/static/vto/cascades/haarcascade_eye.xml"
 MAX_W = 860  # igual a MAX_W en cargarImagen() del template
-K = 2.1
+# K = ancho VISIBLE del armazón / IPD (ver el comentario de K en templates/vto/index.html):
+# 2,4 deja el armazón en ~100 % del ancho de rostro que detecta Haar. Medido con medir_armazones.py.
+K = 2.4
 
 
 def evaluar(path):

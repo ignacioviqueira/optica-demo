@@ -58,3 +58,25 @@ def calcular_angulo_ocular(left_x: float, left_y: float, right_x: float, right_y
 def calcular_ipd_px(left_x: float, left_y: float, right_x: float, right_y: float) -> float:
     """Distancia euclídea entre centros oculares en píxeles."""
     return math.hypot(right_x - left_x, right_y - left_y)
+
+
+def recuadro_con_contenido(alfa, ancho: int, alto: int, umbral: int = 20):
+    """
+    Recuadro de los píxeles del armazón: los de alfa > umbral. Réplica en Python de
+    `recuadroConContenido()` de templates/vto/index.html, que el navegador usa para
+    recortar los márgenes transparentes de cada PNG antes de escalarlo y centrarlo.
+
+    Args:
+        alfa:   Canal alfa en filas, de arriba abajo (lista de `alto` listas de `ancho`).
+        ancho:  Ancho de la imagen en píxeles.
+        alto:   Alto de la imagen en píxeles.
+        umbral: Alfa por encima del cual el píxel cuenta como contenido.
+
+    Returns:
+        (x, y, w, h) del recuadro, o None si ningún píxel supera el umbral.
+    """
+    xs = [x for fila in alfa[:alto] for x, a in enumerate(fila[:ancho]) if a > umbral]
+    ys = [y for y, fila in enumerate(alfa[:alto]) if any(a > umbral for a in fila[:ancho])]
+    if not xs:
+        return None
+    return min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1

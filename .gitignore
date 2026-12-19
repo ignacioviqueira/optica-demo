@@ -50,3 +50,6 @@ Desktop.ini
 # Archivos temporales
 *.tmp
 *.bak
+
+# Foto personal usada para calibrar el VTO: no se sube
+docs/demo/foto-calibracion.jpeg

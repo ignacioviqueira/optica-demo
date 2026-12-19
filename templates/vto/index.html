@@ -487,7 +487,7 @@
               <span class="vto-slider-chip" id="lbl-adj-scale">1.00×</span>
             </div>
             <input id="adj-scale" type="range" class="adj-slider"
-                   min="0.5" max="1.8" step="0.02" value="1.0" disabled>
+                   min="0.7" max="1.3" step="0.01" value="1.0" disabled>
           </div>
           <div class="vto-slider-row">
             <div class="vto-slider-meta">
@@ -580,8 +580,19 @@ const EYE_XML   = "{% static 'vto/cascades/haarcascade_eye.xml' %}";
 const CSRFTOKEN = "{{ csrf_token }}";
 const USER_ROL  = "{{ user.rol }}";
 
-// K ≈ ancho_armazón / IPD  (140 mm / 63 mm ≈ 2.22; ajustado a 2.1 para el PNG)
-const K = 2.1;
+// K = ancho VISIBLE del armazón (ya recortado, sin márgenes transparentes) / IPD.
+// Anatómicamente un armazón adulto mide 130–140 mm y la IPD media es 63 mm (K ≈ 2,1–2,2),
+// pero acá el ancho de referencia es el del rostro que detecta Haar: en las fotos de
+// docs/demo la IPD es el 38–45 % de ese ancho (media 41,5 %), así que K = 2,4 deja el
+// armazón entre el 92 y el 108 % del rostro detectado (100 % de media). Se midió con
+// docs/demo/medir_armazones.py; el ajuste de Escala cubre el resto de la variación.
+const K = 2.4;
+// Posición vertical: fracción del alto del recorte, desde arriba, donde se ubica el
+// centro de los cristales, que se alinea con el centro de los ojos. 0.5 = centro del
+// recuadro; verificado a ojo con los cuatro modelos que quedaban bajos y con otros cuatro.
+const CENTRO_VIDRIOS = 0.5;
+// Alfa por encima del cual un píxel cuenta como parte del armazón
+const UMBRAL_ALFA = 20;
 
 // ── Armazones desde el servidor ───────────────────────────────────────────────
 
@@ -609,6 +620,8 @@ let ocvReady    = false;
 let baseImg     = null;
 let calib       = null;
 let frameImg    = null;
+let frameProductoId = null;   // producto del armazón dibujado (no se guarda en el canvas cacheado)
+let armazonElegidoId = null;  // último armazón elegido: descarta cargas viejas que llegan tarde
 // Modelos ya registrados como probados sobre la foto actual (HU-13)
 const probados  = new Set();
 
@@ -750,7 +763,7 @@ function renderAll() {
   ctx.drawImage(baseImg, 0, 0, canvas.width, canvas.height);
   if (calib && frameImg) {
     drawOverlay(ctx);
-    registrarPrueba(frameImg.productoId);
+    registrarPrueba(frameProductoId);
   }
 }
 
@@ -769,6 +782,54 @@ function registrarPrueba(productoId) {
     .catch(e => console.warn('Evento VTO no registrado:', e));
 }
 
+// Recuadro de los píxeles con alfa > umbral de una imagen RGBA (data = ImageData.data).
+// Función pura: devuelve { x, y, w, h } o null si no hay ningún píxel con contenido.
+function recuadroConContenido(data, w, h, umbral = UMBRAL_ALFA) {
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (data[(y * w + x) * 4 + 3] > umbral) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+// Recorte de cada armazón, calculado una sola vez por URL: así el tamaño y el centro no
+// dependen de los márgenes transparentes de cada archivo.
+const recortes = new Map();
+
+function recortarArmazon(img, url) {
+  if (recortes.has(url)) return recortes.get(url);
+  const completo = document.createElement('canvas');
+  completo.width = img.naturalWidth;
+  completo.height = img.naturalHeight;
+  const cctx = completo.getContext('2d');
+  cctx.drawImage(img, 0, 0);
+
+  let caja = null;
+  try {
+    caja = recuadroConContenido(
+      cctx.getImageData(0, 0, completo.width, completo.height).data,
+      completo.width, completo.height);
+  } catch (e) {
+    console.warn('No se pudo medir el armazón; se usa la imagen completa:', e);
+  }
+  let recorte = completo;
+  if (caja) {
+    recorte = document.createElement('canvas');
+    recorte.width = caja.w;
+    recorte.height = caja.h;
+    recorte.getContext('2d').drawImage(completo, caja.x, caja.y, caja.w, caja.h, 0, 0, caja.w, caja.h);
+  }
+  recortes.set(url, recorte);
+  return recorte;
+}
+
 function drawOverlay(ctx) {
   const { leftEye, rightEye, ipd, angle } = calib;
 
@@ -779,7 +840,7 @@ function drawOverlay(ctx) {
   const adjRot    = adjRotDeg * Math.PI / 180;
 
   const fw = ipd * K * adjScale;
-  const fh = fw  * (frameImg.naturalHeight / frameImg.naturalWidth);
+  const fh = fw  * (frameImg.height / frameImg.width);
 
   const cx = (leftEye.x + rightEye.x) / 2 + adjX;
   const cy = (leftEye.y + rightEye.y) / 2 + adjY;
@@ -787,7 +848,7 @@ function drawOverlay(ctx) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angle + adjRot);
-  ctx.drawImage(frameImg, -fw / 2, -fh * 0.40, fw, fh);
+  ctx.drawImage(frameImg, -fw / 2, -fh * CENTRO_VIDRIOS, fw, fh);
   ctx.restore();
 }
 
@@ -856,10 +917,15 @@ function selectArmazon(arm) {
     b.classList.toggle('btn-outline-secondary', !activo);
   });
 
+  armazonElegidoId = arm.id;
   if (arm.frameUrl) {
     const img = new Image();
-    img.productoId = arm.id;
-    img.onload  = () => { frameImg = img; renderAll(); };
+    img.onload  = () => {
+      if (armazonElegidoId !== arm.id) return;  // se eligió otro mientras cargaba
+      frameImg = recortarArmazon(img, arm.frameUrl);
+      frameProductoId = arm.id;
+      renderAll();
+    };
     img.onerror = () => { frameImg = null; console.warn('No se pudo cargar frame VTO:', arm.frameUrl); };
     img.src = arm.frameUrl;
   } else {
