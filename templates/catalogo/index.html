@@ -78,6 +78,12 @@
     line-height: 1;
   }
   .filtro-grupo-header.collapsed .filtro-arrow { transform: rotate(-90deg); }
+
+  /* Filtros de escritorio: la card no supera el alto visible y solo los grupos hacen
+     scroll; el encabezado y "Aplicar filtros" quedan siempre a la vista. */
+  #sidebar > .card { max-height: calc(100vh - 96px); }
+  #sidebar > .card > .card-body { display: flex; flex-direction: column; min-height: 0; }
+  #sidebar .filtros-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
 </style>
 
 <!-- ── Botón Filtros — solo mobile ───────────────────────────────────── -->
@@ -204,6 +210,7 @@
                   id="btn-limpiar" style="font-size:.78rem;">✕ Limpiar todo</button>
         </div>
 
+        <div class="filtros-scroll">
         <!-- Marca (expandido) -->
         <div class="filtro-grupo border-bottom">
           <button type="button"
@@ -274,6 +281,7 @@
                      placeholder="Máx." min="0" step="1">
             </div>
           </div>
+        </div>
         </div>
 
         <div class="px-3 pt-2 pb-3">
