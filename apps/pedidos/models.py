@@ -20,8 +20,13 @@ from django.utils import timezone
 
 from apps.inventario.models import Producto
 
-# Porcentaje de seña para pedidos CON_RECETA (política comercial: 40 % del total)
+# Porcentaje de seña: cambiar solo este valor
 _SENA_PORCENTAJE = Decimal("0.40")
+
+
+def sena_porcentaje() -> int:
+    """Porcentaje de seña para mostrar en pantalla (0.40 → 40)."""
+    return int((_SENA_PORCENTAJE * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 class Receta(models.Model):
@@ -253,9 +258,13 @@ class Pedido(models.Model):
         return self.requiere_receta
 
     @property
+    def sena_porcentaje(self) -> int:
+        return sena_porcentaje()
+
+    @property
     def sena_monto(self) -> Decimal:
         """
-        40 % del total del pedido (todos los armazones), redondeado al peso entero
+        Seña sobre el total del pedido (todos los armazones), redondeada al peso entero
         (política comercial de la óptica).
         """
         if not self.requiere_sena:

@@ -38,7 +38,7 @@ from apps.integracion.webhooks import (
 from apps.inventario.models import Producto
 from apps.inventario.templatetags.inventario_extras import precio_ar
 
-from .models import Pedido, Receta
+from .models import Pedido, Receta, sena_porcentaje
 from .pdf_utils import generar_orden_trabajo
 from .servicios import PreciosCambiaron, crear_pedido, marcar_sena_pagada
 
@@ -227,6 +227,7 @@ def checkout(request):
         "pedidos/checkout.html",
         {
             "retencion_meses": settings.RECETAS_RETENCION_MESES,
+            "sena_porcentaje": sena_porcentaje(),
             "tipos_lente": [(t, Pedido.TipoLente(t).label) for t in _TIPOS_OFRECIDOS],
             "precios_actualizados": request.session.pop("precios_actualizados", {}),
             # Nombre "Marca Modelo" por producto: el carrito del navegador puede no traer la marca

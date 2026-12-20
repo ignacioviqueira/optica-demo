@@ -590,6 +590,37 @@ class PedidoSenaTest(TestCase):
         self.assertEqual(p.saldo, Decimal("60000"))
 
 
+class SenaPorcentajeTest(TestCase):
+    """El texto y el monto de la seña salen de la misma constante."""
+
+    def test_cambiar_el_porcentaje_actualiza_texto_y_monto(self):
+        cliente = make_user("sena_pct@test.com", "cliente")
+        ventas = make_user("sena_pct_v@test.com", "ventas")
+        pedido = make_pedido(
+            usuario=cliente, total=Decimal("100000.00"), tipo_lente=Pedido.TipoLente.CON_RECETA
+        )
+        comprobante = reverse("pedidos:comprobante", args=[pedido.pk])
+        detalle = reverse("pedidos:pedido_detalle", args=[pedido.pk])
+
+        with patch("apps.pedidos.models._SENA_PORCENTAJE", Decimal("0.25")):
+            self.assertEqual(pedido.sena_monto, Decimal("25000"))
+
+            self.client.force_login(cliente)
+            r = self.client.get(reverse("pedidos:checkout"))
+            self.assertContains(r, "Seña en efectivo requerida (25%)")
+            self.assertContains(r, "la seña es el 25% del total")
+            r = self.client.get(comprobante)
+            self.assertContains(r, "Seña (25%) en el local")
+            self.assertContains(r, "Seña (25%) — efectivo en el local")
+            self.assertContains(r, "25.000")
+            self.assertNotContains(r, "40%")
+
+            self.client.force_login(ventas)
+            r = self.client.get(detalle)
+            self.assertContains(r, "Monto (25% del total)")
+            self.assertContains(r, "25.000")
+
+
 # ── API Validar / Rechazar / Listo ────────────────────────────────────────────
 
 

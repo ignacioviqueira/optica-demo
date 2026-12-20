@@ -77,7 +77,7 @@
           <div class="col-sm-6">
             <div class="text-muted small mb-1">Pago</div>
             {% if pedido.requiere_sena %}
-            <div class="small">Seña (40%) en el local + saldo al retirar</div>
+            <div class="small">Seña ({{ pedido.sena_porcentaje }}%) en el local + saldo al retirar</div>
             {% else %}
             <div class="small">Presencial al retirar en el local</div>
             {% endif %}
@@ -106,7 +106,7 @@
             <span class="fw-semibold">${{ pedido.total|precio_ar }}</span>
           </div>
           <div class="d-flex justify-content-between small mb-1">
-            <span class="text-muted">Seña (40%) — efectivo en el local:</span>
+            <span class="text-muted">Seña ({{ pedido.sena_porcentaje }}%) — efectivo en el local:</span>
             <span class="fw-semibold" style="color:#b45309;">${{ pedido.sena_monto|precio_ar }}</span>
           </div>
           <div class="d-flex justify-content-between small border-top pt-1 mt-1">
